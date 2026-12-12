@@ -120,7 +120,8 @@ HSGURU_PROXY_URLS = tuple(
 HSGURU_META_URL = os.getenv("HSGURU_META_URL", "https://www.hsguru.com/meta").strip()
 HSGURU_SEEN_PATH = os.getenv("HSGURU_SEEN_PATH", "cache/hsguru_seen.json")
 HSGURU_PUBLISH_BATCH_LIMIT = max(0, int(os.getenv("HSGURU_PUBLISH_BATCH_LIMIT", "0") or "0"))
-HSGURU_MIN_GAMES = max(0, int(os.getenv("HSGURU_MIN_GAMES", "15") or "15"))
+# The importer uses a strict lower bound. Nine admits ranked decks from ten games.
+HSGURU_MIN_GAMES = max(0, int(os.getenv("HSGURU_MIN_GAMES", "9") or "9"))
 # A Tavern Brawl lasts a week and streamers play a Brawl deck only a few games,
 # so the ladder minimum would keep every Brawl deck out of the feed.
 HSGURU_BRAWL_MIN_GAMES = max(0, int(os.getenv("HSGURU_BRAWL_MIN_GAMES", "5") or "5"))

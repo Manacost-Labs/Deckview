@@ -11,9 +11,11 @@
   only when played in the last `HS_DATA_API_STREAMER_STREAM_DAYS` (1) days, so
   older lists are not backfilled. They go through the same curation and dedupe
   by deck code with HSGuru, and link to the HSReplay deck page.
+- Standard and Wild streamer decks qualify for the feed from 10 games with a
+  winning record. The exclusive lower bound `HSGURU_MIN_GAMES` defaults to 9.
 - Tavern Brawl decks publish to the «Потасовка» mode (format `Brawl`) and need
-  more than `HSGURU_BRAWL_MIN_GAMES` (5) games instead of the ladder's 15. Having
-  no Legend rank, they rank with top-500 decks in curation instead of last.
+  more than `HSGURU_BRAWL_MIN_GAMES` (5) games. Having no Legend rank, they
+  rank with top-500 decks in curation.
 - Deck and streamer names are HTML-escaped in the Telegram channel caption.
 - More unique decks reach the feed: up to 60 a day (`HSGURU_DAILY_PUBLISH_LIMIT`,
   was 30) and 3 per archetype a day (`HSGURU_ARCHETYPE_DAILY_LIMIT`, was 2). The

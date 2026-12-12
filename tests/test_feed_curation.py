@@ -325,6 +325,14 @@ class HSReplayStreamerTests(unittest.TestCase):
         self.assertEqual(payload["_normalized_format"], "Потасовка")
         self.assertEqual(resolve_deck_mode(None, payload["format"], "Вольный"), "Потасовка")
 
+    def test_ranked_feed_accepts_ten_games_with_a_winning_record(self) -> None:
+        for mode in ("standard", "wild"):
+            for games, wins, accepted in ((9, 6, False), (10, 5, False), (10, 6, True), (11, 6, True)):
+                with self.subTest(mode=mode, games=games, wins=wins):
+                    deck = self._normalize(dict(self.ROW, format=mode, games=games, wins=wins, losses=games - wins))
+                    self.assertIsNotNone(deck)
+                    self.assertEqual(hsguru_fetch.is_publishable_deck(deck), accepted)
+
     def test_brawl_uses_its_own_minimum_games(self) -> None:
         brawl = {"format": "Brawl", "wins": 4, "losses": 2, "total_games": 6}
         ladder = dict(brawl, format="Standard")
