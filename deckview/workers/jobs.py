@@ -481,6 +481,7 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 deck_code=deck_code,
                 deck_name=deck_name,
                 source_path=tmp_path,
+                fallback=bool(timings.get("hq_fallback")),
                 cost=cost,
                 deck_class=normalized_class,
                 deck_mode=deck_mode,
@@ -612,7 +613,10 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 largest_photo = photos[-1] if photos else None
                 file_id = getattr(largest_photo, "file_id", None)
                 if isinstance(file_id, str) and file_id:
-                    store_telegram_photo_file_id(cache_entry.get("cache_key"), file_id)
+                    store_telegram_photo_file_id(
+                        cache_entry.get("cache_key"), file_id,
+                        expires_at=cache_entry.get("expires_at"),
+                    )
         timings["delivery_ms"] = round((time.perf_counter_ns() - started) / 1_000_000, 3)
         status_started = time.perf_counter_ns()
         await _delete_status(bot, payload)
@@ -785,6 +789,7 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
             deck_code=deck_code,
             deck_name=deck_name,
             source_path=filepath,
+            fallback=bool(timings.get("hq_fallback")),
             cost=cost,
             deck_class=deck_class,
             deck_mode=deck_mode,

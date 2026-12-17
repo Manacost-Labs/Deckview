@@ -228,6 +228,7 @@ class TelegramWorkerPerformanceTests(unittest.IsolatedAsyncioTestCase):
         store_photo.assert_called_once_with(
             "b" * 64,
             "new-telegram-photo-id",
+            expires_at=None,
         )
         bot.send_photo.assert_awaited_once()
         timings = emit.call_args.kwargs["timings"]
@@ -356,7 +357,7 @@ class TelegramWorkerPerformanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.send_photo.await_count, 2)
         materialize_mock.assert_called_once()
         delete_photo.assert_called_once_with("c" * 64)
-        store_photo.assert_called_once_with("c" * 64, "fresh-photo-id")
+        store_photo.assert_called_once_with("c" * 64, "fresh-photo-id", expires_at=None)
         timings = emit.call_args.kwargs["timings"]
         self.assertEqual(timings["cache_status"], "telegram_file_id_stale")
         self.assertIn("stale_file_materialize_ms", timings)

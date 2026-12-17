@@ -761,6 +761,7 @@ def deckview_api_render():
             deck_code=deck_code,
             deck_name=deck_name,
             source_path=filepath,
+            fallback=bool(timings.get("hq_fallback")),
             cost=cost,
             deck_class=deck_class_name,
             deck_mode=deck_mode_name,

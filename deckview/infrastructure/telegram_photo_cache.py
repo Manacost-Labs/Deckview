@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import os
 import threading
 
@@ -62,6 +63,7 @@ def get_telegram_photo_file_id(render_cache_key: str | None) -> str | None:
 def store_telegram_photo_file_id(
     render_cache_key: str | None,
     file_id: str | None,
+    *, expires_at: str | None = None,
 ) -> bool:
     if not render_cache_key or not file_id:
         return False
@@ -73,6 +75,11 @@ def store_telegram_photo_file_id(
             3600,
             int(os.getenv("DECKVIEW_TELEGRAM_FILE_ID_TTL_SECONDS", "2592000")),
         )
+        if expires_at:
+            remaining = datetime.fromisoformat(expires_at) - datetime.now(timezone.utc)
+            ttl_seconds = min(ttl_seconds, int(remaining.total_seconds()))
+            if ttl_seconds <= 0:
+                return False
         return bool(client.setex(_key(render_cache_key), ttl_seconds, file_id))
     except Exception:
         return False
