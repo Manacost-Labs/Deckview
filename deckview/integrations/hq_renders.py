@@ -124,14 +124,14 @@ def _resolve(root, key, deadline):
                 stat = stale.stat()
                 os.utime(stale, ns=(time.time_ns(), stat.st_mtime_ns))
             if stale and _fresh(pointer, 86400):
-                return stale
+                return stale, False
             if _fresh(miss, 300) or _fresh(pause, 15) or time.monotonic() >= deadline:
-                return stale
+                return stale, stale is not None
             try:
                 data = _fetch(key)
             except (requests.RequestException, urllib3.exceptions.HTTPError, OSError):
                 pause.touch()
-                return stale
+                return stale, stale is not None
             if data:
                 try:
                     with Image.open(io.BytesIO(data), formats=["WEBP"]) as source:
@@ -142,16 +142,16 @@ def _resolve(root, key, deadline):
                             if image != stale:
                                 _write(image, data)
                             _write(pointer, digest)
-                            return image
+                            return image, False
                 except (OSError, ValueError, Image.DecompressionBombError):
                     pass
             _write(miss, b"")
     except (OSError, Timeout):
         pass
-    return stale
+    return stale, stale is not None
 
 
-def render_paths(ids):
+def render_paths(ids, *, stale_ids=None):
     """Bound caller latency even if an HTTP read trickles past its timeout."""
     deadline = time.monotonic() + _BUDGET
     root = Path(FOLDER) / "normal-512"
@@ -168,8 +168,15 @@ def render_paths(ids):
         job.cancel()
     if not _fresh(root / ".sweep", 300):
         _POOL.submit(_prune, root)
-    return {key: job.result() if job in done else _cached(root, key)
-            for key, job in jobs.items()}
+    paths = {}
+    for key, job in jobs.items():
+        # A timed-out refresh cannot attest freshness. Keep the verified file
+        # usable, but never let it promote the deck to the long-lived cache.
+        path, stale = job.result() if job in done else (_cached(root, key), True)
+        if path and stale and stale_ids is not None:
+            stale_ids.add(key)
+        paths[key] = path
+    return paths
 
 
 def render_path(card_id):

@@ -1,4 +1,5 @@
 """Non-rendering cache and deadline checks."""
+import asyncio
 import hashlib
 import os
 import tempfile
@@ -8,8 +9,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import image_creator
+from image_creator import cards_downloader
 from deckview.infrastructure import render_cache as cache, telegram_photo_cache as photo
 from deckview.integrations import hq_renders as hq
 
@@ -32,9 +35,9 @@ class TransitionTests(unittest.TestCase):
         self.redis = Mock()
         self.enterContext(patch.object(photo, "_redis_client", return_value=self.redis))
 
-    def store(self, fallback=False):
-        source = self.root / "source.jpg"
-        source.write_bytes(b"fixture")
+    def store(self, fallback=False, data=b"fixture"):
+        source = self.root / (hashlib.sha256(data).hexdigest() + ".jpg")
+        source.write_bytes(data)
         return cache.store_render_cache(
             deck_code="deck", deck_name="name", source_path=source, cost=1,
             deck_class=None, deck_mode=None, card_dbf_ids=[1], fallback=fallback,
@@ -141,3 +144,64 @@ class TransitionTests(unittest.TestCase):
             os.utime(pointer, (0, 0))
             self.assertNotEqual(hq.render_path("A"), first)
             self.assertEqual(first.read_bytes(), b"one")
+
+    def test_expired_fallback_replaces_preview_for_same_key(self):
+        def fake_open(source):
+            data = source.read() if hasattr(source, "read") else Path(source).read_bytes()
+            opened = MagicMock()
+            image = opened.__enter__.return_value.convert.return_value
+            image.save.side_effect = lambda path, *a, **kw: Path(path).write_bytes(
+                b"RIFF0000WEBPtest" + data
+            )
+            return opened
+
+        with patch.object(cache.Image, "open", side_effect=fake_open):
+            first = self.store(True, b"A")
+            a = cache.lookup_render_cache("deck", "name", scope="api")
+            self.assertTrue(Path(a["preview_artifact_path"]).read_bytes().endswith(b"A"))
+            with cache._connect() as db:
+                db.execute("UPDATE render_cache SET expires_at=? WHERE cache_key=?",
+                           ("2000-01-01T00:00:00+00:00", first["cache_key"]))
+            cache._hot_cache.pop(cache._hot_cache_token(first["cache_key"]), None)
+            self.assertIsNone(cache.lookup_render_cache("deck", "name", scope="api"))
+            second = self.store(True, b"B")
+            self.assertEqual(second["cache_key"], first["cache_key"])
+            cache._hot_cache.pop(cache._hot_cache_token(second["cache_key"]), None)
+            b = cache.lookup_render_cache("deck", "name", scope="api")
+            self.assertTrue(Path(b["preview_artifact_path"]).read_bytes().endswith(b"B"))
+            self.assertIn(hashlib.sha256(b"B").hexdigest(), b["preview_filename"])
+            self.assertNotEqual(a["preview_filename"], b["preview_filename"])
+            hot = cache.lookup_render_cache("deck", "name", scope="api")
+            self.assertEqual(hot["preview_filename"], b["preview_filename"])
+            self.assertFalse(hot["preview_generated"])
+
+    def test_stale_hq_shortens_deck_and_file_id_lifetime(self):
+        digest = hashlib.sha256(b"cached").digest()
+        (self.folder / f"A.{digest.hex()}.webp").write_bytes(b"cached")
+        pointer = self.folder / "A.sha256"
+        pointer.write_bytes(digest)
+        os.utime(pointer, (0, 0))
+        deck = {"cards": [{"cardId": "A", "slug": "one", "id": 123}],
+                "class": {"id": 8, "name": "Маг", "slug": "mage"}, "format": "standard"}
+        timings = {}
+        with (
+            patch.object(cards_downloader, "FOLDER", str(self.root)),
+            patch.object(cards_downloader, "GRequestsDownloader") as legacy,
+            patch.object(hq, "_fetch", side_effect=hq.requests.Timeout),
+            patch.object(image_creator, "retrieve_deck", AsyncMock(return_value=(deck, 8, []))),
+            patch.object(image_creator, "hydrate_deck_cards", AsyncMock()),
+            patch.object(image_creator, "count_cards", AsyncMock(return_value=({"one": 1}, {"one": 2}))),
+            patch.object(image_creator, "get_cost_of_deck", AsyncMock(return_value=40)),
+            patch.object(image_creator, "place_cards", AsyncMock(return_value=object())),
+        ):
+            asyncio.run(image_creator.create_picture("deck", timings=timings))
+            legacy.assert_not_called()
+            self.assertTrue(timings["hq_fallback"])
+            stored = self.store(timings["hq_fallback"])
+            self.assertEqual(stored["source"], "fallback")
+            photo.store_telegram_photo_file_id(stored["cache_key"], "id",
+                                               expires_at=stored["expires_at"])
+            self.assertTrue(0 < self.redis.setex.call_args.args[1] <= 300)
+            pointer.touch()
+            asyncio.run(image_creator.create_picture("deck", timings=timings))
+            self.assertFalse(timings["hq_fallback"])

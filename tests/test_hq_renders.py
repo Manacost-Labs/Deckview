@@ -71,3 +71,33 @@ class HQTests(unittest.TestCase):
         os.utime(path.parent / "TEST_1.sha256", (0, 0))
         self.assertEqual(hq.render_path("TEST_1"), path)
         self.assertEqual(self.fetch.call_count, 2)
+
+    def test_expired_fallback_preview_pixels(self):
+        import os
+        from deckview.infrastructure import render_cache as cache
+
+        with patch.dict(os.environ, {
+            "WEB_DATABASE_PATH": str(self.root / "cache.db"),
+            "DECKVIEW_RENDER_CACHE_ROOT": str(self.root / "artifacts"),
+            "DECKVIEW_RENDER_CACHE_WRITE": "1",
+            "DECKVIEW_RENDER_CACHE_READ_API": "1",
+        }):
+            for channel, color in [(0, "red"), (2, "blue")]:
+                source = self.root / f"{color}.jpg"
+                Image.new("RGB", (32, 32), color).save(source, "JPEG")
+                entry = cache.store_render_cache(
+                    deck_code="deck", deck_name="name", source_path=source, cost=1,
+                    deck_class=None, deck_mode=None, card_dbf_ids=[1],
+                    fallback=True, generate_preview=True,
+                )
+                hit = cache.lookup_render_cache("deck", "name", scope="api")
+                self.assertEqual(hit["preview_filename"], entry["preview_filename"])
+                with Image.open(hit["preview_artifact_path"]) as preview:
+                    pixel = preview.convert("RGB").getpixel((16, 16))
+                    self.assertGreater(pixel[channel], 220)
+                if color == "red":
+                    with cache._connect() as db:
+                        db.execute("UPDATE render_cache SET expires_at=? WHERE cache_key=?",
+                                   ("2000-01-01T00:00:00+00:00", entry["cache_key"]))
+                    cache._hot_cache.pop(cache._hot_cache_token(entry["cache_key"]), None)
+                    self.assertIsNone(cache.lookup_render_cache("deck", "name", scope="api"))

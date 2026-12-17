@@ -61,10 +61,11 @@ async def create_picture(
 
         stage = "art_prepare"
         started = time.perf_counter_ns()
-        render_paths = await download_cards(all_cards, deck=True)
+        stale_ids = set()
+        render_paths = await download_cards(all_cards, deck=True, stale_ids=stale_ids)
         response = {**response, "_render_paths": render_paths or {}}
         if timings is not None:
-            timings["hq_fallback"] = any(
+            timings["hq_fallback"] = bool(stale_ids) or any(
                 card.get("slug") not in (render_paths or {}) for card in all_cards
             )
             timings["art_prepare_ms"] = _elapsed_ms(started)

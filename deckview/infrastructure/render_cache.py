@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -334,8 +335,9 @@ def _artifact_path(cache_key: str) -> tuple[Path, str]:
     return _cache_root() / relpath, (Path("render-cache") / relpath).as_posix()
 
 
-def _preview_artifact_path(cache_key: str) -> tuple[Path, str]:
-    relpath = Path(cache_key[:2]) / f"{cache_key}.{_PREVIEW_VERSION}.webp"
+def _preview_artifact_path(cache_key: str, digest: str = "") -> tuple[Path, str]:
+    revision = f".{digest}" if digest else ""
+    relpath = Path(cache_key[:2]) / f"{cache_key}{revision}.{_PREVIEW_VERSION}.webp"
     return _cache_root() / relpath, (Path("render-cache") / relpath).as_posix()
 
 
@@ -419,7 +421,14 @@ def attach_render_preview(entry: dict[str, Any]) -> dict[str, Any]:
         cache_root = _cache_root().resolve(strict=True)
         if not source.is_relative_to(cache_root):
             raise ValueError("preview source escaped cache root")
-        target, preview_relpath = _preview_artifact_path(cache_key)
+        # A renewed fallback can replace the JPEG at the same path. Hash and
+        # decode one snapshot, even if a concurrent writer replaces it again.
+        digest = ""
+        if result.get("source") == "fallback":
+            snapshot = source.read_bytes()
+            digest = hashlib.sha256(snapshot).hexdigest()
+            source = io.BytesIO(snapshot)
+        target, preview_relpath = _preview_artifact_path(cache_key, digest)
         _ensure_public_artifact_path(target)
 
         if not _valid_webp(target):
@@ -619,6 +628,7 @@ def _lookup_source(deck_code, deck_name, scope, image_style, image_resolution, s
         )
         hot = _hot_cache_get(cache_key)
         if hot is not None:
+            hot["source"] = source
             if scope == "api":
                 hot = attach_render_preview(hot)
             _hot_cache_put(cache_key, hot)
@@ -642,6 +652,7 @@ def _lookup_source(deck_code, deck_name, scope, image_style, image_resolution, s
         _ensure_public_artifact_path(target)
         entry = {
             "cache_key": cache_key,
+            "source": source,
             "deck_code": (deck_code or "").strip(),
             "deck_name": (deck_name or "").strip() or None,
             "image_style": _normalized_image_style(image_style),
