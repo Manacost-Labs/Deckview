@@ -20,7 +20,7 @@ class HQTests(unittest.TestCase):
         self.data = buf.getvalue()
         self.fetch = self.enterContext(patch.object(hq, "_fetch", return_value=self.data))
         self.enterContext(patch.object(hq, "FOLDER", tmp.name))
-        self.enterContext(patch.object(hq, "_retry_after", 0))
+        self.enterContext(patch.object(hq, "_prune"))
 
     def test_singleflight_and_corruption(self):
         with ThreadPoolExecutor(4) as pool:
@@ -68,6 +68,6 @@ class HQTests(unittest.TestCase):
     def test_expired_direct_url_is_refreshed(self):
         path = hq.render_path("TEST_1")
         import os
-        os.utime(path.with_suffix(".sha256"), (0, 0))
+        os.utime(path.parent / "TEST_1.sha256", (0, 0))
         self.assertEqual(hq.render_path("TEST_1"), path)
         self.assertEqual(self.fetch.call_count, 2)

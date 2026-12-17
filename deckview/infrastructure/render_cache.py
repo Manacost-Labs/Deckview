@@ -187,12 +187,20 @@ def build_render_cache_key(
     deck_name: str | None,
     image_style: str = "classic",
     image_resolution: str = "standard",
+    *,
+    source: str = "hq",
 ) -> str:
     payload = {
         **_versions(),
         "deck_code": (deck_code or "").strip(),
         "deck_name": (deck_name or "").strip(),
     }
+    if source == "legacy":
+        payload.update(key_v=2, card_assets=os.getenv(
+            "DECKVIEW_CARD_ASSET_VERSION", "arena-image-v2"
+        ).strip())
+    elif source == "fallback":
+        payload["source"] = source
     style = _normalized_image_style(image_style)
     if style != "classic":
         payload["image_style"] = style
@@ -468,6 +476,7 @@ def store_render_cache(
     card_dbf_ids: Iterable[int],
     image_style: str = "classic",
     image_resolution: str = "standard",
+    fallback: bool = False,
     generate_preview: bool = False,
 ) -> dict[str, Any] | None:
     """Store an existing JPEG without re-encoding it. Any failure is a cache miss."""
@@ -476,10 +485,13 @@ def store_render_cache(
 
     try:
         source = Path(source_path).resolve(strict=True)
-        cache_key = build_render_cache_key(deck_code, deck_name, image_style, image_resolution)
+        source_kind = "fallback" if fallback else "hq"
+        cache_key = build_render_cache_key(
+            deck_code, deck_name, image_style, image_resolution, source=source_kind
+        )
         target, artifact_relpath = _artifact_path(cache_key)
         _ensure_public_artifact_path(target)
-        if not target.is_file():
+        if fallback or not target.is_file():
             temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
             try:
                 try:
@@ -510,7 +522,7 @@ def store_render_cache(
             1.0,
             float(os.getenv("DECKVIEW_RENDER_CACHE_TTL_HOURS", "504").replace(",", ".")),
         )
-        expires_at = now + timedelta(hours=ttl_hours)
+        expires_at = now + (timedelta(minutes=5) if fallback else timedelta(hours=ttl_hours))
         card_ids = [int(value) for value in card_dbf_ids]
 
         ensure_render_cache_schema()
@@ -556,6 +568,7 @@ def store_render_cache(
             )
         entry = {
             "cache_key": cache_key,
+            "source": source_kind,
             "deck_code": (deck_code or "").strip(),
             "deck_name": (deck_name or "").strip() or None,
             "image_style": _normalized_image_style(image_style),
@@ -587,12 +600,23 @@ def lookup_render_cache(
     image_style: str = "classic",
     image_resolution: str = "standard",
 ) -> dict[str, Any] | None:
-    """Return a valid current-version entry, otherwise fail open as a miss."""
+    """Prefer HQ, then unexpired v2, then short-lived mixed renders."""
     if not render_cache_read_enabled(scope):
         return None
 
+    for source in ("hq", "legacy", "fallback"):
+        entry = _lookup_source(deck_code, deck_name, scope, image_style, image_resolution, source)
+        if entry:
+            entry["source"] = source
+            return entry
+    return None
+
+
+def _lookup_source(deck_code, deck_name, scope, image_style, image_resolution, source):
     try:
-        cache_key = build_render_cache_key(deck_code, deck_name, image_style, image_resolution)
+        cache_key = build_render_cache_key(
+            deck_code, deck_name, image_style, image_resolution, source=source
+        )
         hot = _hot_cache_get(cache_key)
         if hot is not None:
             if scope == "api":

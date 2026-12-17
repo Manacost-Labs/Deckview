@@ -1,9 +1,8 @@
 import os
-from concurrent.futures import ThreadPoolExecutor
 
 from db.config import FOLDER
 from deckview.infrastructure.async_tools import to_thread
-from deckview.integrations.hq_renders import render_path
+from deckview.integrations.hq_renders import render_paths
 from framework import GRequestsDownloader
 
 
@@ -19,8 +18,7 @@ def download_cards(cards, *, deck=False):
 
 def prepare_deck(cards):
     ids = {str(c.get("cardId") or "").strip() for c in cards}
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        paths = dict(zip(ids, pool.map(render_path, ids)))
+    paths = render_paths(ids)
     overrides = {}
     fallback = []
     for card in cards:
