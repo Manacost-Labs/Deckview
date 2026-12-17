@@ -31,6 +31,34 @@ current_link="$deploy_base/current"
 release_dir="$releases_dir/$revision"
 previous_release=""
 
+# Only Colab runs the native test suite and Reno rendering. Require a
+# matching result before creating a release or touching shared state.
+results="${DECKVIEW_COLAB_RESULTS:-/home/debian/deckview-colab-results}"
+python3 -I - "$results" "$revision" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+root, sha = sys.argv[1:]
+directory = Path(root) / sha
+try:
+    marker = json.loads((directory / "result.json").read_bytes())
+    if not isinstance(marker, dict) or marker.get("sha") != sha:
+        raise ValueError("wrong revision")
+    if marker.get("unittest") != "passed" or marker.get("reno") != "passed":
+        raise ValueError("unittest and Reno must both pass")
+    hashes = marker.get("png_sha256")
+    if not isinstance(hashes, dict) or set(hashes) != {"reno-30.png", "reno-40.png"}:
+        raise ValueError("expected both Reno PNG hashes")
+    for name, digest in hashes.items():
+        data = (directory / name).read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"invalid PNG or digest for {name}")
+except (OSError, ValueError) as exc:
+    sys.exit(f"Missing or invalid Colab evidence for {sha}: {exc}")
+PYTHON
+
 mkdir -p "$releases_dir" "$shared_dir"
 if [[ ! -f "$shared_dir/.env" ]]; then
   echo "Missing $shared_dir/.env; complete the one-time bootstrap first." >&2
@@ -97,32 +125,6 @@ mkdir -p "$release_dir/native-wheels"
   --force-reinstall \
   "$release_dir"/native-wheels/deckview_core-*.whl
 
-(
-  cd "$release_dir"
-  TOKEN=123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi \
-  BATTLE_NET_TOKEN=test-token \
-  DASHBOARD_SECRET=test-secret-for-deploy \
-  WEB_DATABASE_PATH="$release_dir/deploy-test.db" \
-  DECKVIEW_RUST_RENDER=1 \
-  DECKVIEW_RUST_REQUIRED=1 \
-  DECKVIEW_RUST_THREADS="${DECKVIEW_RUST_THREADS:-2}" \
-    .venv/bin/python -m unittest discover -v
-  TOKEN=123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi \
-  BATTLE_NET_TOKEN=test-token \
-  DASHBOARD_SECRET=test-secret-for-deploy \
-  WEB_DATABASE_PATH="$release_dir/deploy-imports.db" \
-  DECKVIEW_RUST_RENDER=1 \
-  DECKVIEW_RUST_REQUIRED=1 \
-  DECKVIEW_RUST_THREADS="${DECKVIEW_RUST_THREADS:-2}" \
-    .venv/bin/python scripts/check_package_imports.py
-  DECKVIEW_RUST_RENDER=1 \
-  DECKVIEW_RUST_REQUIRED=1 \
-  DECKVIEW_RUST_THREADS="${DECKVIEW_RUST_THREADS:-2}" \
-    .venv/bin/python scripts/render_regression_decks.py \
-    --style parchment \
-    --output-dir "$release_dir/artifacts/reno-regression"
-)
-
 next_link="$deploy_base/.current-$revision"
 ln -sfn "$release_dir" "$next_link"
 mv -Tf "$next_link" "$current_link"
@@ -135,13 +137,13 @@ restart_services() {
 rollback() {
   if [[ -n "$previous_release" && -d "$previous_release" ]]; then
     rollback_link="$deploy_base/.rollback-$revision"
-    ln -sfn "$previous_release" "$rollback_link"
-    mv -Tf "$rollback_link" "$current_link"
-    restart_services || true
+    ln -sfn "$previous_release" "$rollback_link" || return 1
+    mv -Tf "$rollback_link" "$current_link" || return 1
+    restart_services || { echo "Rollback restart failed" >&2; return 1; }
     echo "Deployment rolled back to $previous_release" >&2
   fi
 }
-trap rollback ERR
+trap 'trap - ERR; rollback' ERR
 
 restart_services
 for attempt in 1 2 3 4 5; do
@@ -154,4 +156,6 @@ for attempt in 1 2 3 4 5; do
 done
 
 echo "Health check failed after deploying $revision" >&2
+trap - ERR
+rollback || echo "Rollback failed; check current and services" >&2
 exit 6
