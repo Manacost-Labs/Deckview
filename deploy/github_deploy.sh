@@ -34,39 +34,103 @@ previous_release=""
 # Only Colab runs the native test suite and Reno rendering. Require a
 # matching result before creating a release or touching shared state.
 results="${DECKVIEW_COLAB_RESULTS:-/home/debian/deckview-colab-results}"
-python3 -I - "$results" "$revision" <<'PYTHON'
+evidence_snapshot() {
+  python3 -I - "$results" "$revision" "$1" <<'PYTHON'
 import hashlib
 import json
-from pathlib import Path
+import os
+import pwd
+import stat
 import sys
+from pathlib import Path
 
-root, sha = sys.argv[1:]
-directory = Path(root) / sha
+root, sha, phase = sys.argv[1:]
+anchor = Path("/")
+owner = pwd.getpwnam("debian").pw_uid
+identity = []
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate key")
+    return obj
+
+
+def check(fd, owners):
+    info = os.fstat(fd)
+    if info.st_uid not in owners or info.st_mode & 0o022:
+        raise ValueError("unsafe owner or permissions")
+    identity.append((info.st_dev, info.st_ino, info.st_mode, info.st_uid,
+                     info.st_ctime_ns if stat.S_ISREG(info.st_mode) else None))
+    return info
+
+
+def read(name, limit):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
+        info = check(stream.fileno(), {owner})
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+            raise ValueError(f"unsafe file: {name}")
+        if phase == "recheck":
+            return None
+        data = stream.read(limit + 1)
+        if len(data) != info.st_size or os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns:
+            raise ValueError(f"changed file: {name}")
+        return data
+
+
 try:
-    marker = json.loads((directory / "result.json").read_bytes())
-    if not isinstance(marker, dict) or marker.get("sha") != sha:
-        raise ValueError("wrong revision")
-    if marker.get("unittest") != "passed" or marker.get("reno") != "passed":
-        raise ValueError("unittest and Reno must both pass")
-    hashes = marker.get("png_sha256")
-    if not isinstance(hashes, dict) or set(hashes) != {"reno-30.png", "reno-40.png"}:
-        raise ValueError("expected both Reno PNG hashes")
-    for name, digest in hashes.items():
-        data = (directory / name).read_bytes()
-        if not data.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError(f"invalid PNG or digest for {name}")
+    # Walk from a trusted root. Never follow a substituted parent symlink.
+    parts = Path(root).relative_to(anchor).parts
+    if not parts or ".." in parts:
+        raise ValueError("unsafe results path")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(anchor, flags)
+    for index, part in enumerate((*parts, sha)):
+        child = os.open(part, flags, dir_fd=directory)
+        os.close(directory)
+        directory = child
+        check(directory, {owner} if index >= len(parts) - 1 else {0, owner})
+    raw = read("result.json", 16384)
+    names = ("reno-30.png", "reno-40.png")
+    if phase == "initial":
+        marker = json.loads(raw, object_pairs_hook=unique)
+        if not isinstance(marker, dict) or set(marker) != {"sha", "unittest", "reno", "png_sha256"}:
+            raise ValueError("invalid result schema")
+        if marker["sha"] != sha or marker["unittest"] != "passed" or marker["reno"] != "passed":
+            raise ValueError("wrong revision or failed tests")
+        hashes = marker["png_sha256"]
+        if not isinstance(hashes, dict) or set(hashes) != set(names):
+            raise ValueError("expected both Reno PNG hashes")
+    elif phase != "recheck":
+        raise ValueError("unknown verification phase")
+    for name in names:
+        data = read(name, 32000000)
+        if phase == "initial":
+            if not data.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(data).hexdigest() != hashes[name]:
+                raise ValueError(f"invalid PNG or digest for {name}")
+    # Reopen by descriptor and compare inode and change time without rereading
+    # or reparsing a potentially replaced marker.
+    print(hashlib.sha256(repr(identity).encode()).hexdigest())
 except (OSError, ValueError) as exc:
     sys.exit(f"Missing or invalid Colab evidence for {sha}: {exc}")
 PYTHON
+}
 
-mkdir -p "$releases_dir" "$shared_dir"
-if [[ ! -f "$shared_dir/.env" ]]; then
-  echo "Missing $shared_dir/.env; complete the one-time bootstrap first." >&2
+snapshot=$(evidence_snapshot initial)
+exec 9>"$deploy_base/.deploy.lock"
+flock -n 9 || { echo "Deployment already running" >&2; exit 3; }
+if [[ ! -L "$current_link" || ! -d "$current_link" || ! -f "$shared_dir/.env" ]]; then
+  echo "Bootstrap a working previous release and shared environment first" >&2
   exit 3
 fi
-if [[ -L "$current_link" ]]; then
-  previous_release="$(readlink -f "$current_link")"
+previous_release="$(readlink -e "$current_link")"
+if [[ -L "$release_dir" || "$release_dir" -ef "$previous_release" ]]; then
+  echo "Refusing to rebuild active or symlinked release" >&2
+  exit 4
 fi
+mkdir -p "$releases_dir"
 
 if [[ ! -d "$release_dir/.git" ]]; then
   if [[ -e "$release_dir" ]]; then
@@ -125,37 +189,73 @@ mkdir -p "$release_dir/native-wheels"
   --force-reinstall \
   "$release_dir"/native-wheels/deckview_core-*.whl
 
-next_link="$deploy_base/.current-$revision"
-ln -sfn "$release_dir" "$next_link"
-mv -Tf "$next_link" "$current_link"
+read -r -a units <<< "$services"
+if (( ${#units[@]} != 3 )); then
+  echo "Expected bot, web and worker units" >&2
+  exit 4
+fi
 
 restart_services() {
-  # shellcheck disable=SC2086
-  sudo systemctl restart $services
+  sudo systemctl restart "${units[@]}"
 }
 
-rollback() {
-  if [[ -n "$previous_release" && -d "$previous_release" ]]; then
-    rollback_link="$deploy_base/.rollback-$revision"
-    ln -sfn "$previous_release" "$rollback_link" || return 1
-    mv -Tf "$rollback_link" "$current_link" || return 1
-    restart_services || { echo "Rollback restart failed" >&2; return 1; }
-    echo "Deployment rolled back to $previous_release" >&2
-  fi
+verify_release() {
+  local attempt unit healthy
+  for attempt in 1 2 3 4 5; do
+    healthy=1
+    for unit in "${units[@]}"; do
+      systemctl is-active --quiet "$unit" || healthy=0
+    done
+    curl --fail --silent --show-error --max-time 5 "$healthcheck_url" >/dev/null || healthy=0
+    if (( healthy )); then return 0; fi
+    sleep 2
+  done
+  return 1
 }
-trap 'trap - ERR; rollback' ERR
 
-restart_services
-for attempt in 1 2 3 4 5; do
-  if curl --fail --silent --show-error --max-time 5 "$healthcheck_url" >/dev/null; then
-    trap - ERR
-    echo "Deployed $revision; health check passed on attempt $attempt."
-    exit 0
+success=0
+finish() {
+  local status=$? failed=0
+  trap - EXIT
+  trap '' HUP TERM INT
+  if [[ -L "$next_link" && "$next_link" -ef "$release_dir" ]]; then
+    unlink "$next_link" || echo "Could not remove staging link" >&2
   fi
-  sleep 2
-done
+  if (( ! success )) && [[ "$current_link" -ef "$release_dir" ]]; then
+    local back="$deploy_base/.rollback-$$"
+    if ! ln -s "$previous_release" "$back" || ! mv -Tf "$back" "$current_link"; then
+      echo "Could not restore current" >&2
+      exit 7
+    fi
+    restart_services || failed=1
+    verify_release || failed=1
+    if (( failed )); then
+      echo "Rollback failed verification; check services immediately" >&2
+      exit 7
+    fi
+    echo "Rollback verified: $previous_release" >&2
+  fi
+  exit "$status"
+}
 
-echo "Health check failed after deploying $revision" >&2
-trap - ERR
-rollback || echo "Rollback failed; check current and services" >&2
-exit 6
+next_link="$deploy_base/.current-$$"
+ln -s "$release_dir" "$next_link"
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
+trap 'exit 130' INT
+if [[ "$snapshot" != "$(evidence_snapshot recheck)" || ! "$current_link" -ef "$previous_release" ]]; then
+  echo "Evidence or current changed during build" >&2
+  exit 5
+fi
+mv -Tf "$next_link" "$current_link"
+if ! restart_services; then
+  echo "Service restart failed" >&2
+  exit 6
+fi
+if ! verify_release; then
+  echo "Health check failed for $revision" >&2
+  exit 6
+fi
+success=1
+echo "Deployed and verified $revision"
