@@ -27,7 +27,7 @@ except Exception:  # pragma: no cover - cache remains fail-open without Redis.
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_KEY_VERSION = 2
+_KEY_VERSION = 3
 _redis_lock = threading.Lock()
 _redis_client = None
 _hot_cache_lock = threading.RLock()
@@ -160,7 +160,7 @@ def _versions() -> dict[str, Any]:
         ).strip(),
         "card_assets": os.getenv(
             "DECKVIEW_CARD_ASSET_VERSION",
-            "arena-image-v2",
+            "manacost-normal-512-v1",
         ).strip(),
         "locale": os.getenv(
             "DECKVIEW_RENDER_LOCALE",

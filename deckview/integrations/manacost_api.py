@@ -690,11 +690,23 @@ def get_card_full_art(card_id: str) -> bytes:
     return _cached(key, _IMAGE_CACHE_TTL_SECONDS, load)
 
 
+def _reply_image(card_id: str) -> bytes:
+    from deckview.integrations.hq_renders import render_path
+
+    path = render_path(card_id)
+    if path:
+        try:
+            return path.read_bytes()
+        except OSError:
+            pass
+    return get_card_image(card_id, "full")
+
+
 def get_card_bundle(card_id: str, *, card_format: str = "wild") -> tuple[dict, bytes]:
     """Fetch card metadata and its full image concurrently."""
     with ThreadPoolExecutor(max_workers=2) as executor:
         card_future = executor.submit(get_card, card_id, card_format=card_format)
-        image_future = executor.submit(get_card_image, card_id, "full")
+        image_future = executor.submit(_reply_image, card_id)
         return card_future.result(), image_future.result()
 
 
@@ -726,7 +738,7 @@ def get_card_bundle_with_fallback(
             candidate,
             card_format=card_format,
         )
-        image_future = executor.submit(get_card_image, card_id, "full")
+        image_future = executor.submit(_reply_image, card_id)
         return card_future.result(), image_future.result()
 
 

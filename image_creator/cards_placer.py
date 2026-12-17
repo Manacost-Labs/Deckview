@@ -60,6 +60,10 @@ _CARD_GRID_WIDTH_RATIO = 1.10
 _STANDARD_CARD_VISIBLE_ASPECT = 477 / 677
 
 
+def _card_path(response, slug):
+    return response.get("_render_paths", {}).get(slug, f"{FOLDER}{slug}.png")
+
+
 def _grid_cell_size(base_size: int) -> tuple[int, int]:
     return (
         max(1, int(round(base_size * _CARD_GRID_WIDTH_RATIO))),
@@ -218,7 +222,7 @@ def _build_rust_payload(
     for card_id in sorted_card_ids:
         cards.append(
             {
-                "path": os.path.abspath(f"{FOLDER}{card_id}.png"),
+                "path": os.path.abspath(_card_path(response, card_id)),
                 "name": card_names.get(card_id, "?"),
                 "count": int(counters.get(card_id, 1)),
                 "mana": int(mana.get(card_id, 0)),
@@ -1088,7 +1092,7 @@ def place_cards(
     try:
         for card in sorted_card_ids:
             try:
-                card_path = f"{FOLDER}{card}.png"
+                card_path = _card_path(response, card)
                 prepared = _prepared_card_cell(
                     card_path,
                     sizes,

@@ -61,7 +61,8 @@ async def create_picture(
 
         stage = "art_prepare"
         started = time.perf_counter_ns()
-        await download_cards(all_cards)
+        render_paths = await download_cards(all_cards, deck=True)
+        response = {**response, "_render_paths": render_paths or {}}
         if timings is not None:
             timings["art_prepare_ms"] = _elapsed_ms(started)
 
