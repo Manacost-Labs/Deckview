@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -47,7 +48,8 @@ class UnifiedArchetypeTranslationsTest(unittest.TestCase):
         self.assertEqual(first["layered_map"]["dragon warrior"], "Воин на драконах")
 
         # Expire TTL and verify If-None-Match 304 keeps cached payload
-        hs_data_api._archetype_dict_cache = (0.0, '"r7"', payload)
+        expired_at = time.monotonic() - hs_data_api._ARCHETYPE_DICT_TTL - 1
+        hs_data_api._archetype_dict_cache = (expired_at, '"r7"', payload)
         err_304 = urllib.error.HTTPError(
             "https://api.kolodahearthstone.com/translate/archetype/dictionary",
             304, "Not Modified", {}, io.BytesIO(b""),
