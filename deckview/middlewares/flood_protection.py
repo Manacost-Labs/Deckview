@@ -12,6 +12,7 @@ from typing import Awaitable, Callable, Deque, Hashable
 
 from aiogram import BaseMiddleware, types
 
+from deckview.i18n import tr
 
 _DECK_CODE_RE = re.compile(r"(?:^|\s)AA[A-Za-z0-9+/=_-]{8,}")
 
@@ -249,7 +250,10 @@ class TelegramFloodProtectionMiddleware(BaseMiddleware):
         if not should_notify:
             return
         wait_seconds = max(1, int(retry_after + 0.999))
-        text = f"Слишком много запросов. Попробуйте через {wait_seconds} сек."
+        text = tr(
+            f"Слишком много запросов. Попробуйте через {wait_seconds} сек.",
+            f"Too many requests. Try again in {wait_seconds} s.",
+        )
         try:
             if isinstance(event, types.CallbackQuery):
                 await event.answer(text)

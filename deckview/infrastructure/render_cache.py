@@ -17,8 +17,10 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from PIL import Image
+from db.dust_catalog import dust_catalog_revision
 from image_creator.output_resolution import normalize_image_resolution
 
+from deckview.i18n import DEFAULT_LANGUAGE, normalize_language
 from deckview.config import DECKVIEW_REDIS_URL, HSJSON_BUILD, HSJSON_LOCALE, WEB_DATABASE_PATH
 
 try:
@@ -28,7 +30,9 @@ except Exception:  # pragma: no cover - cache remains fail-open without Redis.
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_KEY_VERSION = 3
+# Bump when the drawing code changes what a finished image looks like. The
+# environment can pin the versions below, but never this one.
+_KEY_VERSION = 4
 _redis_lock = threading.Lock()
 _redis_client = None
 _hot_cache_lock = threading.RLock()
@@ -171,6 +175,8 @@ def _versions() -> dict[str, Any]:
             "DECKVIEW_ARTIFACT_VERSION",
             "jpeg-q92-opt-v1",
         ).strip(),
+        # The deck cost is part of the picture.
+        "dust": dust_catalog_revision(),
     }
 
 
@@ -190,18 +196,18 @@ def build_render_cache_key(
     image_resolution: str = "standard",
     *,
     source: str = "hq",
+    card_language: str = DEFAULT_LANGUAGE,
 ) -> str:
     payload = {
         **_versions(),
         "deck_code": (deck_code or "").strip(),
         "deck_name": (deck_name or "").strip(),
     }
-    if source == "legacy":
-        payload.update(key_v=2, card_assets=os.getenv(
-            "DECKVIEW_CARD_ASSET_VERSION", "arena-image-v2"
-        ).strip())
-    elif source == "fallback":
+    if source == "fallback":
         payload["source"] = source
+    language = normalize_language(card_language)
+    if language != DEFAULT_LANGUAGE:
+        payload["card_language"] = language
     style = _normalized_image_style(image_style)
     if style != "classic":
         payload["image_style"] = style
@@ -217,6 +223,7 @@ def acquire_render_lock(
     deck_name: str | None,
     image_style: str = "classic",
     image_resolution: str = "standard",
+    card_language: str = DEFAULT_LANGUAGE,
 ):
     """Serialize identical renders across all workers; fail open on Redis errors."""
     global _redis_client
@@ -231,7 +238,13 @@ def acquire_render_lock(
                         socket_connect_timeout=1,
                         socket_timeout=2,
                     )
-        cache_key = build_render_cache_key(deck_code, deck_name, image_style, image_resolution)
+        cache_key = build_render_cache_key(
+            deck_code,
+            deck_name,
+            image_style,
+            image_resolution,
+            card_language=card_language,
+        )
         lock = _redis_client.lock(
             f"deckview:render:{cache_key}",
             timeout=max(30.0, float(os.getenv("DECKVIEW_RENDER_LOCK_TTL", "120"))),
@@ -261,6 +274,7 @@ def _deck_identity_hash(
     deck_name: str | None,
     image_style: str = "classic",
     image_resolution: str = "standard",
+    card_language: str = DEFAULT_LANGUAGE,
 ) -> str:
     identity_payload = {
         "deck_code": (deck_code or "").strip(),
@@ -272,6 +286,9 @@ def _deck_identity_hash(
     resolution = normalize_image_resolution(image_resolution)
     if resolution != "standard":
         identity_payload["image_resolution"] = resolution
+    language = normalize_language(card_language)
+    if language != DEFAULT_LANGUAGE:
+        identity_payload["card_language"] = language
     identity = json.dumps(
         identity_payload,
         ensure_ascii=False,
@@ -485,6 +502,7 @@ def store_render_cache(
     card_dbf_ids: Iterable[int],
     image_style: str = "classic",
     image_resolution: str = "standard",
+    card_language: str = DEFAULT_LANGUAGE,
     fallback: bool = False,
     generate_preview: bool = False,
 ) -> dict[str, Any] | None:
@@ -496,7 +514,12 @@ def store_render_cache(
         source = Path(source_path).resolve(strict=True)
         source_kind = "fallback" if fallback else "hq"
         cache_key = build_render_cache_key(
-            deck_code, deck_name, image_style, image_resolution, source=source_kind
+            deck_code,
+            deck_name,
+            image_style,
+            image_resolution,
+            source=source_kind,
+            card_language=card_language,
         )
         target, artifact_relpath = _artifact_path(cache_key)
         _ensure_public_artifact_path(target)
@@ -558,7 +581,13 @@ def store_render_cache(
                 (
                     cache_key,
                     _KEY_VERSION,
-                    _deck_identity_hash(deck_code, deck_name, image_style, image_resolution),
+                    _deck_identity_hash(
+                        deck_code,
+                        deck_name,
+                        image_style,
+                        image_resolution,
+                        card_language,
+                    ),
                     versions["renderer"],
                     versions["template"],
                     versions["card_data"],
@@ -582,6 +611,7 @@ def store_render_cache(
             "deck_name": (deck_name or "").strip() or None,
             "image_style": _normalized_image_style(image_style),
             "image_resolution": normalize_image_resolution(image_resolution),
+            "card_language": normalize_language(card_language),
             "filename": artifact_relpath,
             "artifact_relpath": artifact_relpath,
             "artifact_path": str(target),
@@ -608,23 +638,39 @@ def lookup_render_cache(
     scope: str | None = None,
     image_style: str = "classic",
     image_resolution: str = "standard",
+    card_language: str = DEFAULT_LANGUAGE,
 ) -> dict[str, Any] | None:
-    """Prefer HQ, then unexpired v2, then short-lived mixed renders."""
+    """Prefer an HQ render, then a short-lived one with fallback card art."""
     if not render_cache_read_enabled(scope):
         return None
 
-    for source in ("hq", "legacy", "fallback"):
-        entry = _lookup_source(deck_code, deck_name, scope, image_style, image_resolution, source)
+    for source in ("hq", "fallback"):
+        entry = _lookup_source(
+            deck_code,
+            deck_name,
+            scope,
+            image_style,
+            image_resolution,
+            card_language,
+            source,
+        )
         if entry:
             entry["source"] = source
             return entry
     return None
 
 
-def _lookup_source(deck_code, deck_name, scope, image_style, image_resolution, source):
+def _lookup_source(
+    deck_code, deck_name, scope, image_style, image_resolution, card_language, source
+):
     try:
         cache_key = build_render_cache_key(
-            deck_code, deck_name, image_style, image_resolution, source=source
+            deck_code,
+            deck_name,
+            image_style,
+            image_resolution,
+            source=source,
+            card_language=card_language,
         )
         hot = _hot_cache_get(cache_key)
         if hot is not None:
@@ -657,6 +703,7 @@ def _lookup_source(deck_code, deck_name, scope, image_style, image_resolution, s
             "deck_name": (deck_name or "").strip() or None,
             "image_style": _normalized_image_style(image_style),
             "image_resolution": normalize_image_resolution(image_resolution),
+            "card_language": normalize_language(card_language),
             "filename": expected_relpath,
             "artifact_path": str(target),
             "cost": row["cost"],

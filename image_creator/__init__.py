@@ -7,6 +7,7 @@ from .cost_getter import get_cost_of_deck
 from .deck_retriever import retrieve_deck
 from .deck_card_sources import hydrate_deck_cards
 from .output_resolution import normalize_image_resolution
+from deckview.i18n import DEFAULT_LANGUAGE, normalize_language
 
 
 def _elapsed_ms(started_ns):
@@ -26,9 +27,17 @@ async def create_picture(
     image_layout=None,
     image_mana_curve=None,
     image_resolution="standard",
+    card_language=DEFAULT_LANGUAGE,
+    art_budget=None,
 ):
-    """Create a deck image and optionally populate per-request stage timings."""
+    """Create a deck image and optionally populate per-request stage timings.
+
+    ``card_language`` only selects the card art. The returned class and mode
+    stay Russian: they are stored and matched by those names. ``art_budget``
+    shortens the wait for that art, in seconds.
+    """
     image_resolution = normalize_image_resolution(image_resolution)
+    card_language = normalize_language(card_language)
     generator_started = time.perf_counter_ns()
     stage = "deck_resolve"
     try:
@@ -62,7 +71,13 @@ async def create_picture(
         stage = "art_prepare"
         started = time.perf_counter_ns()
         stale_ids = set()
-        render_paths = await download_cards(all_cards, deck=True, stale_ids=stale_ids)
+        render_paths = await download_cards(
+            all_cards,
+            deck=True,
+            stale_ids=stale_ids,
+            language=card_language,
+            budget=art_budget,
+        )
         response = {**response, "_render_paths": render_paths or {}}
         if timings is not None:
             timings["hq_fallback"] = bool(stale_ids) or any(

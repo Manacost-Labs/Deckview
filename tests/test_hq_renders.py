@@ -1,3 +1,4 @@
+import asyncio
 import io
 import tempfile
 import unittest
@@ -25,7 +26,7 @@ class HQTests(unittest.TestCase):
     def test_singleflight_and_corruption(self):
         with ThreadPoolExecutor(4) as pool:
             paths = list(pool.map(hq.render_path, ["TEST_1"] * 8))
-        self.fetch.assert_called_once_with("TEST_1")
+        self.fetch.assert_called_once_with("TEST_1", hq._SOURCES["ru"])
         self.assertEqual(paths[0].read_bytes(), self.data)
         paths[0].write_bytes(b"bad")
         self.assertEqual(hq.render_path("TEST_1").read_bytes(), self.data)
@@ -38,7 +39,7 @@ class HQTests(unittest.TestCase):
         self.fetch.assert_called_once()
 
     def test_duplicates_and_legacy_fallback(self):
-        self.fetch.side_effect = lambda key: self.data if key == "TEST_1" else None
+        self.fetch.side_effect = lambda key, source: self.data if key == "TEST_1" else None
         cards = [{"slug": slug, "cardId": key} for slug, key in
                  [("a", "TEST_1"), ("a-side", "TEST_1"), ("b", "TEST_2")]]
         with patch.object(cards_downloader, "GRequestsDownloader") as legacy:
@@ -47,11 +48,89 @@ class HQTests(unittest.TestCase):
         self.assertEqual(paths["a"], paths["a-side"])
         self.assertEqual(self.fetch.call_count, 2)
 
+    def test_english_cards_have_their_own_source_and_folder(self):
+        english = hq.render_path("TEST_1", language="en")
+        russian = hq.render_path("TEST_1")
+        self.assertEqual(
+            [(call.args[0], call.args[1].base) for call in self.fetch.call_args_list],
+            [("TEST_1", f"{hq._BASE}/en"), ("TEST_1", hq._BASE)],
+        )
+        self.assertNotEqual(english.parent, russian.parent)
+        self.assertIsNot(hq._SOURCES["en"].pool, hq._SOURCES["ru"].pool)
+
+    def test_a_deck_passes_the_language_and_the_budget_on(self):
+        cards = [{"slug": "a", "cardId": "TEST_1"}]
+        with patch.object(
+            cards_downloader, "render_paths", return_value={"TEST_1": self.root}
+        ) as render, patch.object(cards_downloader, "FOLDER", str(self.root)):
+            asyncio.run(
+                cards_downloader.download_cards(
+                    cards, deck=True, language="en", budget=1.5
+                )
+            )
+        render.assert_called_once_with(
+            {"TEST_1"}, stale_ids=None, language="en", budget=1.5
+        )
+
+    def test_missing_english_card_falls_back_to_the_russian_one(self):
+        self.fetch.side_effect = lambda key, source: (
+            None if source.base.endswith("/en") and key == "TEST_2" else self.data
+        )
+        cards = [{"slug": "a", "cardId": "TEST_1"}, {"slug": "b", "cardId": "TEST_2"}]
+        stale = set()
+        with patch.object(cards_downloader, "GRequestsDownloader") as legacy:
+            paths = cards_downloader.prepare_deck(cards, stale_ids=stale, language="en")
+            legacy.return_value.process_cards.assert_not_called()
+        self.assertIn("normal-512-en", str(paths["a"]))
+        self.assertNotIn("normal-512-en", str(paths["b"]))
+        # The mixed deck is cached briefly, so the translation shows up soon.
+        self.assertEqual(stale, {"TEST_2"})
+
+    def test_warming_downloads_only_new_pictures(self):
+        hq.render_path("TEST_1", language="en")
+        self.fetch.reset_mock()
+        self.fetch.side_effect = lambda key, _source: (
+            None if key == "TEST_3" else self.data
+        )
+        ids = ["TEST_1", "TEST_2", "TEST_3", "TEST_2"]
+        self.assertEqual(hq.warm_renders(ids, language="en"), 1)
+        self.assertEqual(
+            {call.args[0] for call in self.fetch.call_args_list}, {"TEST_2", "TEST_3"}
+        )
+
+    def test_warming_waits_out_a_pause_and_gives_up_on_an_outage(self):
+        with patch.object(hq, "_PAUSE", 0.05):
+            self.fetch.side_effect = [hq.requests.Timeout(), self.data]
+            self.assertEqual(hq.warm_renders(["TEST_1"], language="en"), 0)
+            (self.root / "normal-512-en" / ".alive").unlink()
+            self.fetch.reset_mock()
+            self.fetch.side_effect = hq.requests.Timeout()
+            ids = [f"TEST_{number}" for number in range(2, 42)]
+            self.assertEqual(hq.warm_renders(ids, language="en"), 40)
+            self.assertLess(self.fetch.call_count, 40)
+
+    def test_card_command_uses_the_requested_language(self):
+        with patch.object(manacost_api, "get_card_with_fallback", return_value={}):
+            manacost_api.get_card_bundle_with_fallback(
+                1, {"cardId": "TEST_1"}, language="en"
+            )
+        self.fetch.assert_called_once_with("TEST_1", hq._SOURCES["en"])
+
     def test_outage_stops_remaining_requests(self):
         self.fetch.side_effect = hq.requests.Timeout()
         self.assertIsNone(hq.render_path("TEST_1"))
         self.assertIsNone(hq.render_path("TEST_2"))
         self.fetch.assert_called_once()
+
+    def test_one_slow_card_does_not_stop_the_others(self):
+        def fetch(key, _source):
+            if key == "TEST_2":
+                raise hq.requests.Timeout()
+            return self.data
+
+        self.fetch.side_effect = fetch
+        found = [hq.render_path(f"TEST_{number}") for number in (1, 2, 3)]
+        self.assertEqual([path is not None for path in found], [True, False, True])
 
     def test_bot_uses_shared_cache_then_arena_for_missing(self):
         hq.render_path("TEST_1")

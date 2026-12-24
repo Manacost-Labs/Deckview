@@ -13,6 +13,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from image_creator.cards_placer import _build_rust_payload, _place_cards_rust
+from image_creator.deck_ornaments import deck_row_gap
 
 
 def jpeg_bytes() -> bytes:
@@ -39,8 +40,11 @@ class NativeRendererAdapterTests(unittest.TestCase):
         )
 
         self.assertEqual(payload["schema_version"], 2)
-        self.assertEqual(payload["renderer_version"], "deckview-native/0.3.0")
-        self.assertEqual(payload["layout"]["row_gap"], 72)
+        self.assertEqual(payload["renderer_version"], "deckview-native/0.4.0")
+        self.assertEqual(
+            payload["layout"]["row_gap"],
+            deck_row_gap(payload["layout"]["cell_h"]),
+        )
         self.assertEqual(payload["layout"]["top_margin"], 250)
         self.assertEqual(payload["deck"]["name"], "Test")
         self.assertEqual(payload["output"]["max_output_side"], 1920)

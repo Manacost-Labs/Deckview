@@ -135,12 +135,24 @@ Request body:
 
 `deck_name` is optional. If omitted, the image is generated without a custom title.
 
+`image_style` accepts `parchment` (default) or `classic`, in the body or in the
+query. Each style has a separate render cache and async job identity.
+Unsupported values return HTTP 400 with `INVALID_IMAGE_STYLE`.
+
 `image_resolution` accepts `standard` (default, up to 1920 px on the longest
 side) or `high` (up to 3840 px). High resolution preserves the original card
 composition before the final reduction; it never enlarges a smaller canvas.
 It uses JPEG quality 95 and 4:4:4 color sampling. Each resolution has a separate
 render cache and async job identity. Unsupported values return HTTP 400 with
 `INVALID_IMAGE_RESOLUTION`.
+
+`lang` accepts `ru` (default) or `en`, in the body or in the query. It selects
+the language of the card pictures and of `deck_class` and `deck_mode`. A card
+without an English picture is drawn with the Russian one. Each language has a
+separate render cache and async job identity. Unsupported values return HTTP 400
+with `INVALID_LANGUAGE`. Prefer `"async": true` for `en`: the worker waits up to
+8 seconds for pictures that were never downloaded, a direct request only 3. A
+deck with replaced pictures is cached for five minutes.
 
 For article images without a heading:
 
@@ -154,7 +166,8 @@ For article images without a heading:
 ```
 
 The same parameter works with GET and all public render aliases. Both immediate
-responses and completed async job responses report `image_resolution`.
+responses and completed async job responses report `image_resolution` and
+`lang`.
 Use `image_url` for the original; `preview_image_url` remains a small preview.
 
 In Telegram, send `/hq DECK_CODE` (optionally followed by a title). The bot uses
@@ -196,6 +209,7 @@ Accepted query aliases:
   "deck_code": "AAEC...",
   "deck_name": "No Hand Hunter",
   "cost": 3640,
+  "lang": "ru",
   "deck_class": "Охотник",
   "deck_mode": "Стандарт",
   "filename": "deck_20260526_214630_574807.jpg",
@@ -206,6 +220,10 @@ Accepted query aliases:
   "preview_image_url": "https://api.blizzcore.ru/static/generated/render-cache/ab/hash.preview-v1.webp"
 }
 ```
+
+`cost` is the price in dust of all cards the player has to craft, sideboard
+included. Cards of the current Core set and Zilliax modules are free, and a
+reprinted card costs as much as its cheapest printing.
 
 Use `preview_image_url` for catalogue cards and `image_url` for downloads or a
 full-size viewer. Preview fields are optional so clients remain compatible with

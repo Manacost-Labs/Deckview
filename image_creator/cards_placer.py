@@ -23,8 +23,19 @@ from .card_showcase import (
     parchment_background,
     wood_frame_overlay,
 )
+from .deck_ornaments import (
+    deck_row_gap,
+    draw_parchment_mana_curve,
+    make_x2_badge,
+    x2_badge_origin,
+)
 from .custom_background import decorative_background, normalize_background_blur
-from .font_catalog import FONT_OPTIONS, load_title_font, normalize_font_key
+from .font_catalog import (
+    FONT_OPTIONS,
+    load_title_font,
+    normalize_font_key,
+    resolve_title_font_key,
+)
 from .place_runes import place_runes
 from .personalization import (
     classify_deck_layout,
@@ -47,6 +58,9 @@ VALID_IMAGE_STYLES = {
     IMAGE_STYLE_PARCHMENT,
     IMAGE_STYLE_CUSTOM,
 }
+# Deck title size before the user's scale. One value for every style keeps the
+# same deck looking the same in a private chat and in a group.
+TITLE_EM = 96
 _CARD_CELL_CACHE_MAX = 96
 _card_cell_cache_lock = threading.RLock()
 _card_cell_cache: OrderedDict[tuple, tuple[Image.Image, tuple[int, int, int, int]]] = (
@@ -185,13 +199,7 @@ def _build_rust_payload(
         else {"mode": "chart", "path": None}
     )
     mana_curve_mode = normalize_mana_curve_mode(mana_curve.get("mode"))
-    title_font_key = (
-        "belwe"
-        if normalized_font == "auto" and image_style == IMAGE_STYLE_PARCHMENT
-        else "hearthstone"
-        if normalized_font == "auto"
-        else normalized_font
-    )
+    title_font_key = resolve_title_font_key(normalized_font)
     font_option = FONT_OPTIONS.get(title_font_key, FONT_OPTIONS["hearthstone"])
     font_path = os.path.abspath(str(font_option["path"]))
     n_cards = len(counters)
@@ -289,12 +297,12 @@ def _build_rust_payload(
 
     return {
         "schema_version": 2,
-        "renderer_version": "deckview-native/0.3.0",
+        "renderer_version": "deckview-native/0.4.0",
         "cards": cards,
         "layout": {
             "cell_w": cell_w,
             "cell_h": cell_h,
-            "row_gap": 72,
+            "row_gap": deck_row_gap(cell_h),
             "top_margin": top_margin,
             "bottom_margin": 800,
             "n_cols": n_cols,
@@ -410,123 +418,6 @@ def _trim_rgba_alpha_bbox(im: Image.Image) -> Image.Image:
     return im.crop(bb) if bb else im
 
 
-# Сдвиг x2 вниз от нижнего края карты (px), затем бейдж режется по высоте зазора до следующего ряда.
-X2_DROP_BELOW_CARD_MIN = 12
-X2_DROP_BELOW_CARD_MAX = 28
-
-
-def _make_parchment_x2_badge(card_width: int) -> Image.Image:
-    """Compact embossed multiplier with subtle Hearthstone-style ornaments."""
-    from PIL import ImageFont
-
-    badge_width = max(92, int(card_width * 0.34))
-    badge_height = max(42, int(card_width * 0.15))
-    badge = Image.new("RGBA", (badge_width, badge_height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(badge)
-    font_size = max(32, int(card_width * 0.11))
-    font = ImageFont.truetype(str(BELWE_FONT_PATH), font_size)
-    text = "×2"
-    center_x = badge_width // 2
-    center_y = badge_height // 2 - 1
-    box = draw.textbbox((0, 0), text, font=font, stroke_width=2)
-    text_width = box[2] - box[0]
-    line_y = center_y + 3
-    line_color = (137, 89, 41, 205)
-    left_end = center_x - text_width // 2 - 10
-    right_start = center_x + text_width // 2 + 10
-    if left_end > 10:
-        draw.line((8, line_y, left_end, line_y), fill=line_color, width=2)
-        draw.ellipse((6, line_y - 2, 10, line_y + 2), fill=(181, 127, 55, 220))
-    if right_start < badge_width - 10:
-        draw.line(
-            (right_start, line_y, badge_width - 8, line_y),
-            fill=line_color,
-            width=2,
-        )
-        draw.ellipse(
-            (badge_width - 10, line_y - 2, badge_width - 6, line_y + 2),
-            fill=(181, 127, 55, 220),
-        )
-    draw.text(
-        (center_x + 2, center_y + 3),
-        text,
-        font=font,
-        fill=(72, 42, 24, 105),
-        anchor="mm",
-    )
-    draw.text(
-        (center_x, center_y),
-        text,
-        font=font,
-        fill=(63, 39, 25, 255),
-        anchor="mm",
-        stroke_width=2,
-        stroke_fill=(224, 178, 87, 230),
-    )
-    return badge
-
-
-def _make_white_x2_badge(card_width: int) -> Image.Image:
-    """High-contrast multiplier for classic and user-supplied backgrounds."""
-    from PIL import ImageFont
-
-    badge_width = max(92, int(card_width * 0.34))
-    badge_height = max(42, int(card_width * 0.15))
-    badge = Image.new("RGBA", (badge_width, badge_height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(badge)
-    font_size = max(32, int(card_width * 0.11))
-    font = ImageFont.truetype(str(BELWE_FONT_PATH), font_size)
-    text = "×2"
-    center_x = badge_width // 2
-    center_y = badge_height // 2 - 1
-    box = draw.textbbox((0, 0), text, font=font, stroke_width=2)
-    text_width = box[2] - box[0]
-    line_y = center_y + 3
-    line_color = (255, 255, 255, 218)
-    left_end = center_x - text_width // 2 - 10
-    right_start = center_x + text_width // 2 + 10
-    if left_end > 10:
-        draw.line((8, line_y, left_end, line_y), fill=line_color, width=2)
-        draw.ellipse((6, line_y - 2, 10, line_y + 2), fill=(255, 255, 255, 235))
-    if right_start < badge_width - 10:
-        draw.line(
-            (right_start, line_y, badge_width - 8, line_y),
-            fill=line_color,
-            width=2,
-        )
-        draw.ellipse(
-            (badge_width - 10, line_y - 2, badge_width - 6, line_y + 2),
-            fill=(255, 255, 255, 235),
-        )
-    draw.text(
-        (center_x + 2, center_y + 3),
-        text,
-        font=font,
-        fill=(0, 0, 0, 150),
-        anchor="mm",
-        stroke_width=3,
-        stroke_fill=(0, 0, 0, 85),
-    )
-    draw.text(
-        (center_x, center_y),
-        text,
-        font=font,
-        fill=(255, 255, 255, 255),
-        anchor="mm",
-        stroke_width=2,
-        stroke_fill=(20, 25, 32, 235),
-    )
-    return badge
-
-
-def _make_x2_badge(card_width: int, image_style: str) -> Image.Image:
-    """Choose a transparent multiplier with contrast appropriate to the theme."""
-    style = normalize_image_style(image_style)
-    if style == IMAGE_STYLE_PARCHMENT:
-        return _make_parchment_x2_badge(card_width)
-    return _make_white_x2_badge(card_width)
-
-
 def _make_custom_mana_curve_overlay(
     chart_width: int,
     chart_height: int,
@@ -633,6 +524,44 @@ def _make_custom_mana_curve_overlay(
             stroke_fill=(13, 18, 25, 235),
         )
     return foreground, (-pad_x, -pad_top)
+
+
+def _draw_classic_mana_curve(
+    image: Image.Image,
+    curve: dict[int, int],
+    chart: tuple[int, int, int, int],
+    label_font,
+) -> None:
+    """Blue bars on a dark plate for the classic background."""
+    chart_x, chart_y, chart_w, chart_h = chart
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle(
+        (chart_x - 16, chart_y - 16, chart_x + chart_w + 16, chart_y + chart_h + 28),
+        radius=20,
+        fill=(6, 10, 16, 220),
+        outline=(35, 50, 65, 220),
+    )
+    max_count = max(1, *curve.values())
+    gap = 10
+    bar_w = max(10, (chart_w - gap * 7) // 8)
+    base_y = chart_y + chart_h
+    for bucket in range(8):
+        x0 = chart_x + bucket * (bar_w + gap)
+        bar_h = int(curve[bucket] / max_count * (chart_h - 20))
+        draw.rounded_rectangle(
+            (x0, base_y - bar_h, x0 + bar_w, base_y),
+            radius=8,
+            fill=(102, (178, 170, 157, 144, 131, 119, 106, 93)[bucket], 216),
+        )
+        draw.text(
+            (x0 + bar_w // 2, base_y + int(chart_h * 0.1)),
+            "7+" if bucket == 7 else str(bucket),
+            font=label_font,
+            fill=(245, 249, 255, 245),
+            anchor="mm",
+            stroke_width=1,
+            stroke_fill=(12, 17, 24, 220),
+        )
 
 
 def _paste_card_in_cell(
@@ -915,13 +844,7 @@ def place_cards(
     )
     mana_curve_mode = normalize_mana_curve_mode(mana_curve.get("mode"))
     mana_curve_path = str(mana_curve.get("path") or "").strip()
-    title_font_key = (
-        "belwe"
-        if normalized_font == "auto" and image_style == IMAGE_STYLE_PARCHMENT
-        else "hearthstone"
-        if normalized_font == "auto"
-        else normalized_font
-    )
+    title_font_key = resolve_title_font_key(normalized_font)
     # A custom background is the classic layout with only its backdrop
     # replaced. Parchment remains the sole wood-framed decorative variant.
     is_decorative = image_style == IMAGE_STYLE_PARCHMENT
@@ -947,10 +870,6 @@ def place_cards(
     if rust_image is not None:
         return rust_image
 
-    # The transparent Belwe multiplier needs the same breathing room in every
-    # theme. Keeping the gap consistent also prevents ×2 from touching the
-    # next card row in the classic layout.
-    row_gap = 72
     layout_category = classify_deck_layout(counters, sideboard_slugs)
     if isinstance(image_layout, dict) and image_layout.get("_preview_category") in (
         "normal",
@@ -960,17 +879,12 @@ def place_cards(
         layout_category = image_layout["_preview_category"]
     n_cards = len(counters)
     n_cols = resolve_cards_per_row(image_layout, layout_category, n_cards)
-    try:
-        size = min(500, max(300, 3000 // max(1, n_cols)))
-        water = _make_x2_badge(size, image_style)
-    except Exception as e:
-        print(f"Error loading watermark: {e}")
-        # Create a dummy watermark if x2.png is missing
-        water = Image.new("RGBA", (141, 80), (0, 0, 0, 0))
-
-    water = _trim_rgba_alpha_bbox(water)
-
+    size = min(500, max(300, 3000 // max(1, n_cols)))
     sizes = _grid_cell_size(size)
+    # The gap between rows belongs to the ×2 multiplier, so a badge can never
+    # end up underneath the next row of cards.
+    row_gap = deck_row_gap(sizes[1])
+    water = make_x2_badge(row_gap, on_parchment=image_style == IMAGE_STYLE_PARCHMENT)
 
     top_margin = 0
     row, col = 0, 0
@@ -997,7 +911,7 @@ def place_cards(
     title_render_text = str(deck_name or "")
     title_font = None
     if deck_name:
-        target_size = round((128 if is_decorative else 112) * title_scale)
+        target_size = round(TITLE_EM * title_scale)
         maximum_width = width - max(120, int(width * 0.08))
         title_render_text, title_font, title_bbox = _fit_deck_title(
             deck_name,
@@ -1089,6 +1003,7 @@ def place_cards(
         return pl
 
     placed_card_count = 0
+    badge_origins: list[tuple[int, int]] = []
     try:
         for card in sorted_card_ids:
             try:
@@ -1141,29 +1056,13 @@ def place_cards(
             if prepared is None:
                 print(f"Warning: Image for {card} is fully transparent. Skipping.")
                 continue
-            cell, prepared_layout = prepared
-            x2_layout = prepared_layout if counters[card] == 2 else None
+            cell, _prepared_layout = prepared
             image.paste(cell, (col, row), mask=cell)
             placed_card_count += 1
-            if x2_layout is not None:
-                bx, by, bnw, bnh = x2_layout
-                wmark = water if water.mode == "RGBA" else water.convert("RGBA")
-                ww, wh = wmark.size
-                drop = max(
-                    X2_DROP_BELOW_CARD_MIN,
-                    min(X2_DROP_BELOW_CARD_MAX, bnh // 20),
+            if counters[card] == 2:
+                badge_origins.append(
+                    x2_badge_origin(col, row, sizes, row_gap, water.size)
                 )
-                wx = col + bx + max(0, (bnw - ww) // 2)
-                wy = row + by + bnh + drop
-                # Не наезжать на следующий ряд (зазор 40 px между ячейками)
-                next_row_y = row + sizes[1] + row_gap
-                max_wy = next_row_y - wh - 2
-                if wy > max_wy:
-                    wy = max_wy
-                wy = max(wy, row + by + bnh)
-                wx = max(0, min(wx, image.width - ww))
-                wy = max(0, min(wy, image.height - wh))
-                image.paste(wmark, (wx, wy), mask=wmark)
 
             col += sizes[0]
             if col >= width:
@@ -1218,35 +1117,27 @@ def place_cards(
         from PIL import ImageFont
         dust_scale = 1.28 if dust_display == "large" else 1.0
         try:
-            if is_decorative:
-                dust_font_size = round(92 * dust_scale)
-                dust_font = ImageFont.truetype(str(BELWE_FONT_PATH), dust_font_size)
-            else:
-                dust_font_size = round(148 * dust_scale)
-                dust_font = ImageFont.truetype(_TITLE_FONT_PATH, dust_font_size)
+            dust_font = ImageFont.truetype(
+                str(BELWE_FONT_PATH), round(108 * dust_scale)
+            )
         except:
             dust_font = FONT
 
         draw = ImageDraw.Draw(dust_canvas)
-        dust_text = (
-            f"{int(deck_cost):,}".replace(",", " ")
-            if is_decorative
-            else f"{deck_cost}"
-        )
+        dust_text = f"{int(deck_cost or 0):,}".replace(",", " ")
         text_bbox = draw.textbbox((0, 0), dust_text, font=dust_font)
         t_w = text_bbox[2] - text_bbox[0]
         t_h = text_bbox[3] - text_bbox[1]
 
         dust_bg = Image.open("assets/dust.png").convert("RGBA")
-        if is_decorative:
-            dust_bg = _trim_rgba_alpha_bbox(dust_bg)
+        dust_bg = _trim_rgba_alpha_bbox(dust_bg)
         # Делаем иконку примерно того же размера (высоты), что и текст
-        dust_w = int(t_h * (0.82 if is_decorative else 1.1))
+        dust_w = int(108 * dust_scale * 0.95)
         dust_h = int(dust_w * dust_bg.height / dust_bg.width)
         dust_bg = dust_bg.resize((dust_w, dust_h))
 
         # Общая ширина: текст + отступ + иконка
-        spacing = 12 if is_decorative else 15
+        spacing = 12
         total_w = t_w + spacing + dust_w
         start_x = (width - total_w) // 2
 
@@ -1296,168 +1187,31 @@ def place_cards(
             bucket = max(0, 7 if cost >= 7 else int(cost))
             curve[bucket] += count
 
-        max_count = max(curve.values()) if curve else 1
-        if is_decorative:
-            chart_w = min(curve_slot[2], 900)
-            chart_h = min(380, int(curve_slot[3] * 0.78))
-            chart_x = curve_slot[0] + (curve_slot[2] - chart_w) // 2
-        else:
-            chart_w = min(curve_slot[2], 900)
-            chart_h = min(380, int(curve_slot[3] * 0.75))
-            chart_x = curve_slot[0] + (curve_slot[2] - chart_w) // 2
+        chart_w = min(curve_slot[2], 900)
+        chart_h = min(380, int(curve_slot[3] * 0.75))
+        chart_x = curve_slot[0] + (curve_slot[2] - chart_w) // 2
         chart_y = curve_slot[1] + (curve_slot[3] - chart_h) // 2
-
-        draw = ImageDraw.Draw(image)
-        if not is_decorative and not is_custom:
-            bg_pad = 16
-            bg_pad_bottom = 28
-            bg_rect = [
-                chart_x - bg_pad,
-                chart_y - bg_pad,
-                chart_x + chart_w + bg_pad,
-                chart_y + chart_h + bg_pad_bottom,
-            ]
-            draw.rounded_rectangle(
-                bg_rect,
-                radius=20,
-                fill=(6, 10, 16, 220),
-                outline=(35, 50, 65, 220),
-            )
-
-        n = len(bins)
-        gap = 14 if is_decorative else 10
-        bar_w = max(10, int((chart_w - gap * (n - 1)) / n))
-        base_y = chart_y + chart_h
+        label_font = ImageFont.truetype(str(BELWE_FONT_PATH), 36)
         if is_decorative:
-            draw.line(
-                (chart_x, base_y, chart_x + chart_w, base_y),
-                fill=(89, 55, 31, 210),
-                width=4,
+            draw_parchment_mana_curve(
+                image, curve, (chart_x, chart_y, chart_w, chart_h)
             )
-
-        # Цвета баров (мягкий градиент по мане)
-        bar_colors = (
-            [
-                (64, 154, 211),
-                (55, 145, 207),
-                (48, 135, 201),
-                (44, 124, 194),
-                (48, 112, 184),
-                (55, 101, 171),
-                (64, 91, 157),
-                (75, 81, 143),
-            ]
-            if is_decorative
-            else [
-                (120, 210, 255),  # 0
-                (120, 200, 255),  # 1
-                (120, 185, 255),  # 2
-                (120, 170, 255),  # 3
-                (120, 155, 255),  # 4
-                (120, 140, 255),  # 5
-                (120, 125, 255),  # 6
-                (120, 110, 255),  # 7+
-            ]
-        )
-
-        try:
-            label_font = ImageFont.truetype(
-                str(BELWE_FONT_PATH) if is_decorative else _TITLE_FONT_PATH,
-                36,
-            )
-            count_font = ImageFont.truetype(str(BELWE_FONT_PATH), 30)
-        except Exception:
-            label_font = FONT
-            count_font = FONT
-
-        if is_custom:
+        elif is_custom:
             curve_overlay, offset = _make_custom_mana_curve_overlay(
                 chart_w,
                 chart_h,
                 curve,
                 label_font,
-                count_font,
+                ImageFont.truetype(str(BELWE_FONT_PATH), 30),
             )
             image.alpha_composite(
                 curve_overlay,
                 (chart_x + offset[0], chart_y + offset[1]),
             )
         else:
-            for i, b in enumerate(bins):
-                count = curve[b]
-                bar_h = (
-                    int((count / max_count) * (chart_h - 20))
-                    if max_count > 0
-                    else 0
-                )
-                x0 = chart_x + i * (bar_w + gap)
-                y0 = base_y - bar_h
-                x1 = x0 + bar_w
-                y1 = base_y
-                color = (
-                    bar_colors[i]
-                    if i < len(bar_colors)
-                    else (120, 110, 255)
-                )
-                if is_decorative:
-                    if bar_h > 0:
-                        draw.rounded_rectangle(
-                            [x0, y0, x1, y1],
-                            radius=9,
-                            fill=color,
-                            outline=(73, 49, 32),
-                            width=3,
-                        )
-                        highlight_x = min(x1 - 4, x0 + max(5, bar_w // 7))
-                        draw.line(
-                            (highlight_x, y0 + 8, highlight_x, y1 - 6),
-                            fill=(151, 210, 237, 145),
-                            width=max(2, bar_w // 18),
-                        )
-                        draw.text(
-                            ((x0 + x1) // 2, y0 - 20),
-                            str(count),
-                            font=count_font,
-                            fill=(58, 39, 27),
-                            anchor="mm",
-                            stroke_width=1,
-                            stroke_fill=(239, 207, 140),
-                        )
-                else:
-                    muted = (
-                        int(color[0] * 0.85),
-                        int(color[1] * 0.85),
-                        int(color[2] * 0.85),
-                    )
-                    draw.rounded_rectangle(
-                        [x0, y0, x1, y1],
-                        radius=8,
-                        fill=muted,
-                    )
-
-                # Подпись маны под каждым столбцом (0, 1, 2, … 7+)
-                label = "7+" if b == 7 else str(b)
-                label_y = base_y + int(chart_h * 0.1)
-                if is_decorative:
-                    draw.text(
-                        (x0 + bar_w // 2, label_y),
-                        label,
-                        font=label_font,
-                        fill=(58, 39, 27),
-                        anchor="mm",
-                        stroke_width=1,
-                        stroke_fill=(239, 207, 140),
-                    )
-                else:
-                    draw.text(
-                        (x0 + bar_w // 2, label_y),
-                        label,
-                        font=label_font,
-                        fill=(245, 249, 255, 245),
-                        anchor="mm",
-                        stroke_width=1,
-                        stroke_fill=(12, 17, 24, 220),
-                    )
+            _draw_classic_mana_curve(
+                image, curve, (chart_x, chart_y, chart_w, chart_h), label_font
+            )
     except _SkipManaCurve:
         pass
     except Exception as e:
@@ -1511,6 +1265,10 @@ def place_cards(
         image.paste(class_img, (c_x, c_y), mask=class_img)
     except Exception as e:
         print(f"Warning: Could not load class art {bg_path}: {e}")
+
+    # Multipliers go last: the class illustration reaches into the last gap.
+    for origin in badge_origins:
+        image.paste(water, origin, mask=water)
 
     # Telegram иногда показывает прозрачность (шахматка).
     # Делаем финальный слой полностью непрозрачным.

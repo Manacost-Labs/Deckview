@@ -50,17 +50,17 @@ class UserImageStyleTest(unittest.TestCase):
                 web_db._db_initialized = False
                 try:
                     web_db.init_db()
-                    self.assertEqual(web_db.get_user_image_style(42), "classic")
-                    self.assertEqual(
-                        web_db.set_user_image_style(42, "parchment"),
-                        "parchment",
-                    )
                     self.assertEqual(web_db.get_user_image_style(42), "parchment")
                     self.assertEqual(
-                        web_db.set_user_image_style(42, "unknown"),
+                        web_db.set_user_image_style(42, "classic"),
                         "classic",
                     )
                     self.assertEqual(web_db.get_user_image_style(42), "classic")
+                    self.assertEqual(
+                        web_db.set_user_image_style(42, "unknown"),
+                        "parchment",
+                    )
+                    self.assertEqual(web_db.get_user_image_style(42), "parchment")
                     custom = web_db.set_user_custom_background(
                         42,
                         "gradient",

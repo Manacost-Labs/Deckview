@@ -38,6 +38,14 @@ DECKVIEW_RENDER_CACHE_READ=1
 .venv/bin/python -m tools.refresh_card_catalog_snapshot
 ```
 
+Та же команда обновляет каталог цен в пыли
+(`cache/card-catalog/dust-current.json`) из `https://api.hs-manacost.ru/v1/cards`.
+Затем она докачивает английские картинки карт Стандарта, которых ещё нет в
+кеше (`cards/normal-512-en`, около 100 МБ при первом запуске). Только цены:
+`--dust-only`. Если API недоступен, остаются прежние цены, а команда
+завершается с ошибкой. Пока каталога нет, цены берутся из локальной SQLite,
+поэтому после первого релиза с каталогом запустите обновление один раз вручную.
+
 Для периодического обновления доступны
 `deploy/systemd/deckview-card-snapshot.service` и `.timer`.
 
@@ -54,6 +62,10 @@ systemctl is-active deckview-bot deckview-web deckview-worker
 ## Откат
 
 Код откатывается на предыдущий проверенный commit; runtime базы и пользовательские файлы не удаляются. Версии `DECKVIEW_RENDERER_VERSION`, `DECKVIEW_TEMPLATE_VERSION` и `DECKVIEW_CARD_DATA_VERSION` должны соответствовать откатываемому коду, иначе старые изображения намеренно не будут cache hit.
+
+База совместима в обе стороны. Одно исключение: релизы до ADR 0003 не отмечают,
+что стиль выбран явно. Если во время отката человек выберет «Классику», после
+возврата на новый код у него снова будет стиль по умолчанию, пергамент.
 
 Пример Nginx-конфигурации находится в `deploy/nginx-blizzcore.conf`.
 

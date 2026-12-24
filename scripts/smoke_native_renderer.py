@@ -23,7 +23,7 @@ def main() -> int:
 
     payload = {
         "schema_version": 2,
-        "renderer_version": "deckview-native/0.3.0",
+        "renderer_version": "deckview-native/0.4.0",
         "cards": [
             {
                 "path": str((ROOT / "assets" / "title.png").resolve()),
@@ -111,7 +111,7 @@ def main() -> int:
         raise AssertionError("card path outside allowed roots was accepted")
 
     version, threads, _cached = renderer_info()
-    if version != "deckview_core/0.3.0" or not 1 <= threads <= 16:
+    if version != "deckview_core/0.4.0" or not 1 <= threads <= 16:
         raise AssertionError(f"unexpected renderer_info: {(version, threads)}")
     hits, misses, evictions, entries = cache_info()
     if misses < 1 or entries < 1 or evictions < 0 or hits < 0:

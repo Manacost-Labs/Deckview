@@ -1,5 +1,6 @@
 """Public static renders shared by deck workers and individual card replies."""
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import suppress
 import hashlib
 import io
 import os
@@ -7,6 +8,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import requests
 import urllib3
@@ -14,21 +16,46 @@ from filelock import FileLock, Timeout
 from PIL import Image
 
 from db.config import FOLDER
+from deckview.i18n import DEFAULT_LANGUAGE, LANGUAGE_EN, LANGUAGE_RU
 from framework.http_session import get_http_session
 
 _BASE = "https://api.hs-manacost.ru/v1/renders"
-_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="hq")
-_BUDGET = 3.0
+
+
+class _Source(NamedTuple):
+    base: str
+    folder: str
+    budget: float  # Seconds one deck may wait for its pictures.
+    pool: ThreadPoolExecutor
+
+
+# Each language is an independent card set: its own URL, cache folder, threads
+# and outage pause, so a slow English source never holds Russian decks back.
+_SOURCES = {
+    LANGUAGE_RU: _Source(
+        _BASE, "normal-512", 3.0, ThreadPoolExecutor(6, thread_name_prefix="hq")
+    ),
+    # A Russian deck has another source of Russian pictures. An English one would
+    # get cards in the wrong language, so a longer wait is the better deal.
+    # Callers that hold a web worker ask for a shorter one.
+    LANGUAGE_EN: _Source(
+        f"{_BASE}/en",
+        "normal-512-en",
+        8.0,
+        ThreadPoolExecutor(6, thread_name_prefix="hq-en"),
+    ),
+}
+_PAUSE = 15
 _QUOTA = 512 * 1024 * 1024
 _ID = re.compile(r"[a-zA-Z0-9_-]{1,100}")
 
 
-def _fetch(card_id):
+def _fetch(card_id, source):
     # No Arena credentials, metadata round trip or retries on the render path.
-    deadline = time.monotonic() + _BUDGET
+    deadline = time.monotonic() + source.budget
     with get_http_session().get(
-        f"{_BASE}/{card_id}/normal_512.webp",
-        timeout=(1, 3), stream=True, allow_redirects=False,
+        f"{source.base}/{card_id}/normal_512.webp",
+        timeout=(1, source.budget), stream=True, allow_redirects=False,
     ) as response:
         if response.status_code == 404:
             return None
@@ -111,27 +138,55 @@ def _prune(root):
         pass
 
 
-def _resolve(root, key, deadline):
+def _on_disk(root, key):
+    """Return the kept picture and whether it was verified within a day."""
+    path = _cached(root, key)
+    if path is None:
+        return None, False
+    stat = path.stat()
+    if time.time() - stat.st_atime > 60:
+        # Preserve mtime (part of the native cache key) on hits.
+        os.utime(path, ns=(time.time_ns(), stat.st_mtime_ns))
+    return path, _fresh(root / f"{key}.sha256", 86400)
+
+
+def _ready(root, key):
+    """A verified picture, without queueing behind the downloads of others."""
+    lock = _lock(root, key)
+    try:
+        # Many pictures share a lock. The pruner holds one for a moment; whoever
+        # holds it longer downloads, and that never breaks a finished picture.
+        with suppress(Timeout):
+            lock.acquire(timeout=0.05, poll_interval=0.01)
+        path, verified = _on_disk(root, key)
+        return path if verified else None
+    except OSError:
+        return None
+    finally:
+        lock.release()
+
+
+def _resolve(root, key, deadline, origin):
     pointer = root / f"{key}.sha256"
     miss = root / f"{key}.miss"
     pause = root / ".outage"
+    alive = root / ".alive"
     stale = None
     try:
         with _lock(root, key).acquire(timeout=max(0, deadline - time.monotonic())):
-            stale = _cached(root, key)
-            if stale and time.time() - stale.stat().st_atime > 60:
-                # Preserve mtime (part of the native cache key) on hits.
-                stat = stale.stat()
-                os.utime(stale, ns=(time.time_ns(), stat.st_mtime_ns))
-            if stale and _fresh(pointer, 86400):
+            stale, verified = _on_disk(root, key)
+            if verified:
                 return stale, False
-            if _fresh(miss, 300) or _fresh(pause, 15) or time.monotonic() >= deadline:
+            if _fresh(miss, 300) or _fresh(pause, _PAUSE) or time.monotonic() >= deadline:
                 return stale, stale is not None
             try:
-                data = _fetch(key)
+                data = _fetch(key, origin)
             except (requests.RequestException, urllib3.exceptions.HTTPError, OSError):
-                pause.touch()
+                # One slow picture is not an outage while others still arrive.
+                if not _fresh(alive, _PAUSE):
+                    pause.touch()
                 return stale, stale is not None
+            alive.touch()
             if data:
                 try:
                     with Image.open(io.BytesIO(data), formats=["WEBP"]) as source:
@@ -151,24 +206,28 @@ def _resolve(root, key, deadline):
     return stale, stale is not None
 
 
-def render_paths(ids, *, stale_ids=None):
-    """Bound caller latency even if an HTTP read trickles past its timeout."""
-    deadline = time.monotonic() + _BUDGET
-    root = Path(FOLDER) / "normal-512"
+def render_paths(ids, *, stale_ids=None, language=DEFAULT_LANGUAGE, budget=None):
+    """Bound caller latency even if an HTTP read trickles past its timeout.
+
+    ``budget`` shortens the wait of this caller. A download that has started
+    goes on for the budget of its source, so the next deck finds the picture.
+    """
+    origin = _SOURCES[language]
+    deadline = time.monotonic() + min(origin.budget, budget or origin.budget)
+    root = Path(FOLDER) / origin.folder
     try:
         root.mkdir(parents=True, exist_ok=True)
     except OSError:
         return {}
-    jobs = {key: _POOL.submit(_resolve, root, key, deadline) for key in set(ids)
-            if _ID.fullmatch(key) and not key.isdigit()}
-    if not jobs:
-        return {}
+    paths = {key: _ready(root, key) for key in set(ids)
+             if _ID.fullmatch(key) and not key.isdigit()}
+    jobs = {key: origin.pool.submit(_resolve, root, key, deadline, origin)
+            for key, path in paths.items() if path is None}
     done, pending = wait(jobs.values(), timeout=max(0, deadline - time.monotonic()))
     for job in pending:
         job.cancel()
     if not _fresh(root / ".sweep", 300):
-        _POOL.submit(_prune, root)
-    paths = {}
+        origin.pool.submit(_prune, root)
     for key, job in jobs.items():
         # A timed-out refresh cannot attest freshness. Keep the verified file
         # usable, but never let it promote the deck to the long-lived cache.
@@ -179,6 +238,29 @@ def render_paths(ids, *, stale_ids=None):
     return paths
 
 
-def render_path(card_id):
+def warm_renders(ids, *, language):
+    """Download pictures that were never cached; return how many are missing.
+
+    Called outside the render path. The first request for a picture can take
+    seconds, and an English deck should not show Russian cards meanwhile.
+    """
+    root = Path(FOLDER) / _SOURCES[language].folder
+    wanted = [key for key in dict.fromkeys(ids) if not (root / f"{key}.sha256").is_file()]
+    missing = 0
+    while wanted:
+        batch, wanted = wanted[:12], wanted[12:]
+        for attempt in range(3):
+            paths = render_paths(batch, language=language)
+            batch = [key for key in batch if not paths.get(key)]
+            if not batch or not _fresh(root / ".outage", _PAUSE):
+                break
+            time.sleep(_PAUSE)
+        else:
+            return missing + len(batch) + len(wanted)  # Really down: try next time.
+        missing += len(batch)
+    return missing
+
+
+def render_path(card_id, *, language=DEFAULT_LANGUAGE):
     key = str(card_id or "").strip()
-    return render_paths([key]).get(key)
+    return render_paths([key], language=language).get(key)

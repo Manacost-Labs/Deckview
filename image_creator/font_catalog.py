@@ -10,6 +10,9 @@ from PIL import ImageFont
 
 _ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FONT_KEY = "auto"
+# "Auto" is one concrete font on purpose: when it depended on the style, the
+# same deck had a different title in a private chat and in a group.
+AUTO_FONT_KEY = "belwe"
 
 FONT_OPTIONS = OrderedDict(
     [
@@ -134,18 +137,18 @@ def normalize_font_key(value: str | None) -> str:
     return key if key == DEFAULT_FONT_KEY or key in FONT_OPTIONS else DEFAULT_FONT_KEY
 
 
-def font_label(value: str | None) -> str:
+def resolve_title_font_key(value: str | None) -> str:
+    """Return the real font behind a stored choice."""
     key = normalize_font_key(value)
-    return (
-        "Автоматически по стилю"
-        if key == DEFAULT_FONT_KEY
-        else str(FONT_OPTIONS[key]["label"])
-    )
+    return AUTO_FONT_KEY if key == DEFAULT_FONT_KEY else key
+
+
+def font_label(value: str | None) -> str:
+    return str(FONT_OPTIONS[resolve_title_font_key(value)]["label"])
 
 
 def load_title_font(value: str | None, size: int) -> ImageFont.FreeTypeFont:
-    key = normalize_font_key(value)
-    option = FONT_OPTIONS["hearthstone" if key == DEFAULT_FONT_KEY else key]
+    option = FONT_OPTIONS[resolve_title_font_key(value)]
     path = Path(option["path"])
     if not path.is_file():
         option = FONT_OPTIONS["hearthstone"]

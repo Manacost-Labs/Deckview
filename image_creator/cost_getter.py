@@ -6,14 +6,15 @@ from deckview.infrastructure.async_tools import to_thread
 @to_thread
 def get_cost_of_deck(cards):
     """
-    Оценка стоимости колоды в пыли.
+    Стоимость создания колоды в пыли.
 
     Приоритет источников для каждой карты:
-    1. Локальная SQLite (cards_local.db, импорт из cards_ru.sql) — ищем по dbfId.
-       Если найдена → используем её rarity + collectible + set напрямую.
-       Бесплатные наборы (FREE_SETS) определяются в db/cards_db.py.
-    2. Blizzard API rarityId + HSJSON fallback (старая логика) — если карта
-       не нашлась в локальной базе.
+    1. ``db.cards_db.get_card_cost`` по dbfId: каталог цен из API карт
+       Манакоста, а если он ещё не загружен — локальная SQLite.
+    2. rarityId из данных колоды, если карта неизвестна обоим источникам.
+
+    Модули Зиллиакса, жетоны и карты текущего Основного набора бесплатны;
+    карты из запаса (E.T.C.) учитываются наравне с основной колодой.
     """
     cost = 0
 
@@ -35,11 +36,11 @@ def get_cost_of_deck(cards):
             except (TypeError, ValueError):
                 pass
 
-        # ── 1. Локальная база (cards_local.db) ───────────────────────────
+        # ── 1. Каталог цен или локальная база ────────────────────────────
         if dbf_id is not None:
-            local_cost = get_card_cost(dbf_id)
-            if local_cost is not None:
-                cost += local_cost * qty
+            known_cost = get_card_cost(dbf_id)
+            if known_cost is not None:
+                cost += known_cost * qty
                 continue
 
         # ── 2. Fallback: Blizzard API rarityId ───────────────────────────
@@ -48,7 +49,6 @@ def get_cost_of_deck(cards):
         # Некол. карты (collectible=0/False) → бесплатно
         raw_collectible = card.get("collectible")
         if raw_collectible is not None and not raw_collectible:
-            cost += 0 * qty
             continue
 
         card_cost = COST_OF_CARDS.get(rarity_id, COST_OF_CARDS.get(None, 0))

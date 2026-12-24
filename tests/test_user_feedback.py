@@ -12,10 +12,10 @@ from rq.utils import import_attribute
 from deckview.bot import application as main
 from deckview.repositories import web as web_db
 from deckview.services.deck_errors import (
-    CARD_SOURCE_UNAVAILABLE,
-    RENDER_FAILED,
-    RENDER_TIMED_OUT,
+    card_source_unavailable,
     friendly_deck_error,
+    render_failed,
+    render_timed_out,
 )
 from deckview.workers import jobs
 from deckview.workers import queue as deckview_queue
@@ -143,12 +143,12 @@ class DeckErrorTextTests(unittest.TestCase):
     def test_unexpected_error_hides_exception_text(self):
         message = friendly_deck_error(RuntimeError("boom <tag> & /srv/deckview/shared/.env"))
 
-        self.assertEqual(message, RENDER_FAILED)
+        self.assertEqual(message, render_failed())
 
     def test_token_problem_does_not_mention_configuration(self):
         message = friendly_deck_error(RuntimeError("BATTLE_NET_TOKEN expired: 401"))
 
-        self.assertEqual(message, CARD_SOURCE_UNAVAILABLE)
+        self.assertEqual(message, card_source_unavailable())
         self.assertNotIn("BATTLE_NET_TOKEN", message)
 
     def test_old_patch_runes_keep_their_specific_advice(self):
@@ -173,7 +173,7 @@ class AbortedRenderTests(unittest.TestCase):
             jobs.render_deck_message_failed(job, None, TimeoutError, TimeoutError(), None)
 
         bot.edit_message_text.assert_awaited_once_with(
-            RENDER_TIMED_OUT,
+            render_timed_out(),
             chat_id=42,
             message_id=8,
         )

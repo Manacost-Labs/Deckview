@@ -17,6 +17,7 @@ from deckview.infrastructure.render_cache import (
     store_render_cache,
 )
 from deckview.services.high_resolution_service import HighResolutionService
+from deckview.services.image_theme import theme_for_user
 from deckview.web import application as web_app
 from deckview.workers import jobs
 from image_creator.cards_placer import _build_rust_payload
@@ -150,7 +151,11 @@ class HighResolutionAsyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_hq_command_queues_current_design_without_a_default_title(self):
         service = SimpleNamespace(submit=AsyncMock(return_value="job"))
-        theme = {"style": "parchment", "font": "belwe", "personalization_revision": 7}
+        with patch(
+            "deckview.services.image_theme.get_user_image_settings",
+            return_value={"font": "belwe", "personalization_revision": 7},
+        ):
+            theme = theme_for_user(42)
         router = create_high_resolution_router(
             service=service, image_theme_provider=lambda *_: theme
         )
@@ -166,6 +171,8 @@ class HighResolutionAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(payload["deck_name"])
         self.assertEqual(payload["image_style"], "parchment")
         self.assertEqual(payload["image_font"], "belwe")
+        self.assertEqual(payload["cache_style"], theme["cache_style"])
+        self.assertEqual(payload["card_language"], "ru")
         self.assertEqual(payload["theme_revision"], 7)
 
     async def test_service_rejects_bad_codes_and_queues_valid_hq(self):

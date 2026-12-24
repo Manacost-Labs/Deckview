@@ -434,7 +434,7 @@ def admin_pub_comps():
         return jsonify({
             "ok": True,
             "period": period,
-            "period_label": COMPS_PERIOD_LABEL.get(period, period),
+            "period_label": COMPS_PERIOD_LABEL.get(period, (period, period))[0],
             "total_games": total_dp,
             "rows": rows,
         })

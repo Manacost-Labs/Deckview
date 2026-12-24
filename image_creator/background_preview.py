@@ -7,6 +7,8 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw
 
+from deckview.i18n import DEFAULT_LANGUAGE, tr, use_language
+
 from .card_showcase import parchment_background, wood_frame_overlay
 from .custom_background import GRADIENT_PRESETS, gradient_background
 from .font_catalog import load_title_font
@@ -25,15 +27,22 @@ def _rounded_tile(tile: Image.Image, radius: int = 22) -> Image.Image:
 
 
 @lru_cache(maxsize=16)
-def build_gradient_preview(active_value: str | None = None) -> bytes:
+def build_gradient_preview(
+    active_value: str | None = None, language: str = DEFAULT_LANGUAGE
+) -> bytes:
     """Render every preset exactly as it will appear behind a deck."""
+    with use_language(language):
+        return _draw_gradient_preview(active_value)
+
+
+def _draw_gradient_preview(active_value: str | None) -> bytes:
     size = (900, 1280)
     image = parchment_background(size)
     draw = ImageDraw.Draw(image)
     heading = load_title_font("montserrat", 45)
     draw.text(
         (size[0] // 2, 74),
-        "ФОНЫ И ГРАДИЕНТЫ",
+        tr("ГОТОВЫЕ ГРАДИЕНТЫ", "READY GRADIENTS"),
         font=heading,
         fill=(45, 35, 28),
         anchor="mm",
@@ -52,7 +61,8 @@ def build_gradient_preview(active_value: str | None = None) -> bytes:
     label_font = load_title_font("montserrat", 21)
     sample_font = load_title_font("montserrat", 25)
 
-    for index, (_key, (label, value)) in enumerate(GRADIENT_PRESETS.items()):
+    for index, (label_ru, label_en, value) in enumerate(GRADIENT_PRESETS.values()):
+        label = tr(label_ru, label_en)
         column = index % columns
         row = index // columns
         x = margin_x + column * (cell_w + gap_x)
@@ -68,7 +78,7 @@ def build_gradient_preview(active_value: str | None = None) -> bytes:
         )
         tile_draw.text(
             (cell_w // 2, 38),
-            "МОЯ КОЛОДА",
+            tr("МОЯ КОЛОДА", "MY DECK"),
             font=sample_font,
             fill=(255, 255, 255, 245),
             anchor="mm",

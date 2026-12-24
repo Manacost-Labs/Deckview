@@ -1,9 +1,11 @@
 """Contract tests for the instrumented public render API."""
 
 import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+from deckview.repositories import web as web_db
 from deckview.web import application as web_app
 
 
@@ -47,7 +49,7 @@ class WebApiPerformanceTests(unittest.TestCase):
         ):
             response = self.client.post(
                 "/deckview-api/v1/render",
-                json={"deck_code": "code"},
+                json={"deck_code": "code", "image_style": "classic"},
             )
 
         self.assertEqual(response.status_code, 200)
@@ -84,11 +86,41 @@ class WebApiPerformanceTests(unittest.TestCase):
         self.assertFalse(response.get_json()["cached"])
         legacy.assert_not_called()
 
+    def test_parchment_is_the_default_style_and_classic_stays_available(self):
+        requests = (
+            ("/deckview-api/v1/render", {}, "parchment"),
+            ("/deckview-api/v1/decks/render", {"image_style": ""}, "parchment"),
+            ("/deckview-api/v1/render", {"image_style": "classic"}, "classic"),
+            ("/deckview-api/v1/render", {"style": "classic"}, "classic"),
+            ("/deckview-api/v1/render?image_style=classic", {}, "classic"),
+        )
+        with (
+            patch.dict(os.environ, {"DECKVIEW_LEGACY_RENDER_CACHE_READ": "1"}),
+            patch.object(web_app, "_require_deckview_api_auth", return_value=None),
+            patch.object(web_app, "lookup_render_cache", return_value=None) as lookup,
+            patch.object(web_app, "find_cached", return_value=None) as legacy,
+            patch.object(web_app, "enqueue_api_render", return_value="job") as enqueue,
+        ):
+            for path, extra, style in requests:
+                with self.subTest(path=path, extra=extra):
+                    legacy.reset_mock()
+                    response = self.client.post(
+                        path,
+                        headers={"Prefer": "respond-async"},
+                        json={"deck_code": "code", **extra},
+                    )
+                    self.assertEqual(response.status_code, 202)
+                    self.assertEqual(response.get_json()["image_style"], style)
+                    self.assertEqual(lookup.call_args.kwargs["image_style"], style)
+                    self.assertEqual(enqueue.call_args.args[0]["image_style"], style)
+                    # The old cache holds classic pictures only.
+                    self.assertEqual(legacy.called, style == "classic")
+
     def test_cache_miss_preserves_jpeg_settings(self):
         image = MagicMock()
 
         def create_picture(_code, _name, timings=None, *, image_style="classic"):
-            self.assertEqual(image_style, "classic")
+            self.assertEqual(image_style, "parchment")
             timings.update({"generator_total_ms": 1.0, "generator_result": "ok"})
             return image, 100, "Маг", "Стандарт", [123]
 
@@ -154,6 +186,98 @@ class WebApiPerformanceTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["error_code"], "INVALID_IMAGE_STYLE")
+
+    def test_render_rejects_unknown_language(self):
+        with patch.object(web_app, "_require_deckview_api_auth", return_value=None):
+            response = self.client.post(
+                "/deckview-api/v1/render",
+                json={"deck_code": "code", "lang": "de"},
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error_code"], "INVALID_LANGUAGE")
+
+    def test_english_cards_have_their_own_cache_and_english_labels(self):
+        cached = {
+            "deck_code": "code",
+            "deck_name": "Name",
+            "filename": "render-cache/ab/key.jpg",
+            "artifact_path": "/cache/key.jpg",
+            "cost": 100,
+            "deck_class": "Охотник на демонов",
+            "deck_mode": "Вольный",
+        }
+        with (
+            patch.object(web_app, "_require_deckview_api_auth", return_value=None),
+            patch.object(web_app, "lookup_render_cache", return_value=cached) as lookup,
+            patch.object(web_app.os.path, "isfile", return_value=True),
+            patch.object(web_app, "emit_render_timing"),
+        ):
+            english = self.client.post(
+                "/deckview-api/v1/render?lang=en-US", json={"deck_code": "code"}
+            ).get_json()
+            self.assertEqual(lookup.call_args.kwargs["card_language"], "en")
+            russian = self.client.post(
+                "/deckview-api/v1/render", json={"deck_code": "code"}
+            ).get_json()
+            # Russian requests keep the call of earlier releases.
+            self.assertNotIn("card_language", lookup.call_args.kwargs)
+        self.assertEqual(
+            (english["lang"], english["deck_class"], english["deck_mode"]),
+            ("en", "Demon Hunter", "Wild"),
+        )
+        self.assertEqual(
+            (russian["lang"], russian["deck_class"], russian["deck_mode"]),
+            ("ru", "Охотник на демонов", "Вольный"),
+        )
+
+    def test_an_english_miss_never_reads_the_old_cache(self):
+        with (
+            patch.dict(os.environ, {"DECKVIEW_LEGACY_RENDER_CACHE_READ": "1"}),
+            patch.object(web_app, "_require_deckview_api_auth", return_value=None),
+            patch.object(web_app, "lookup_render_cache", return_value=None),
+            patch.object(web_app, "find_cached") as legacy,
+            patch.object(web_app, "enqueue_api_render", return_value="job") as enqueue,
+        ):
+            response = self.client.post(
+                "/deckview-api/v1/render",
+                headers={"Prefer": "respond-async"},
+                json={"deck_code": "code", "lang": "en"},
+            )
+        self.assertEqual((response.status_code, response.get_json()["lang"]), (202, "en"))
+        self.assertEqual(enqueue.call_args.args[0]["card_language"], "en")
+        legacy.assert_not_called()
+
+    def test_an_english_picture_is_not_kept_for_russian_requests(self):
+        picture = (MagicMock(), 100, "Маг", "Стандарт", [123])
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(web_db, "WEB_DATABASE_PATH", os.path.join(directory, "web.db")),
+            patch.object(web_db, "_db_initialized", False),
+            patch.dict(os.environ, {"DECKVIEW_LEGACY_RENDER_CACHE_READ": "1"}),
+            patch.object(web_app, "_require_deckview_api_auth", return_value=None),
+            patch.object(web_app, "lookup_render_cache", return_value=None),
+            patch.object(web_app, "_run_create_picture", return_value=picture) as create,
+            patch.object(web_app, "add_deck_cards"),
+            patch.object(web_app, "store_render_cache", return_value=None),
+            patch.object(web_app, "write_rendered_jpeg", return_value=False),
+            patch.object(web_app, "emit_render_timing"),
+        ):
+            web_db.init_db()
+            english = self.client.post(
+                "/deckview-api/v1/render",
+                json={"deck_code": "code", "lang": "en", "image_style": "classic"},
+            ).get_json()
+            self.assertFalse(english["cached"])
+            self.assertEqual(create.call_args.kwargs["card_language"], "en")
+            # A slow English source may not hold one of the few web workers.
+            self.assertLess(create.call_args.kwargs["art_budget"], 5)
+            self.assertIsNone(web_db.find_cached("code", None))
+            self.client.post(
+                "/deckview-api/v1/render",
+                json={"deck_code": "code", "image_style": "classic"},
+            )
+            self.assertNotIn("art_budget", create.call_args.kwargs)
+            self.assertIsNotNone(web_db.find_cached("code", None))
 
     def test_render_cache_hit_precedes_legacy_cache(self):
         cached = {

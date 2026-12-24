@@ -2,10 +2,12 @@
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-_PERIOD_BUTTONS: tuple[tuple[str, str], ...] = (
-    ("last-patch", "⚡ Патч"),
-    ("past-seven", "📅 7 дней"),
-    ("past-three", "🗓️ 3 дня"),
+from deckview.i18n import tr
+
+_PERIOD_BUTTONS: tuple[tuple[str, str, str], ...] = (
+    ("last-patch", "⚡ Патч", "⚡ Patch"),
+    ("past-seven", "📅 7 дней", "📅 7 days"),
+    ("past-three", "🗓️ 3 дня", "🗓️ 3 days"),
 )
 
 
@@ -14,9 +16,9 @@ def battlegrounds_period_keyboard(active: str) -> InlineKeyboardMarkup:
 
     buttons = [
         InlineKeyboardButton(
-            text=("✅ " if active == period else "") + label,
+            text=("✅ " if active == period else "") + tr(label_ru, label_en),
             callback_data=f"comps_period:{period}",
         )
-        for period, label in _PERIOD_BUTTONS
+        for period, label_ru, label_en in _PERIOD_BUTTONS
     ]
     return InlineKeyboardMarkup(inline_keyboard=[buttons])

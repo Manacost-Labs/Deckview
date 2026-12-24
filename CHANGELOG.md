@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- Dust: the total uses the craft prices of the Manacost Cards API
+  (`cache/card-catalog/dust-current.json`, refreshed together with the card
+  snapshot). Cards of expansions once treated as free are priced again, the
+  current Core set and Zilliax modules are free, sideboard cards count, and new
+  prices retire cached images.
+- The ×2 badge sits in the gap between rows and no longer covers card stats.
+- The mana curve is drawn in the parchment style on parchment images.
+- A deck has the same title font in a private chat and in a group. A group
+  follows the administrator who connected it, not the sender. Another
+  administrator can change the group, but it follows them only if the first one
+  has lost the rights or the bot was added again.
+- Parchment is the default image style of the bot. People who chose a style, or
+  changed any other option of the look, keep theirs.
+- API: `/render` without `image_style` now draws parchment too; send
+  `"image_style": "classic"` for the former look.
+- `/settings` is rebuilt: one tree of screens for a person and a group, a
+  preview on every look screen, a way back everywhere, and four switches of a
+  group (look, buttons, commands, language). Old buttons open the new settings.
+- English: the bot texts, menu and command list, and the cards on the images
+  (separate settings, also per group). People whose Telegram is not in Russian
+  are offered English at `/start`. The card snapshot job also downloads the
+  English pictures of Standard cards, about 100 MB on the first run.
+- One slow card picture no longer counts as an outage of the picture source.
+- API: `lang=ru|en` for `/render`; unknown values return `INVALID_LANGUAGE`.
+- `/profile` in a group never shows the linked Manacost account.
+- `/card` shows the official set names; a long flavor text no longer cuts the
+  caption in the middle of a tag.
+- The native renderer is 0.4.0: ornaments are part of its contract.
+
 - HSReplay decks send the streamer's Twitch login to the site
   (`twitch_login` in `manacost/v1/deck-meta`), so the deck card links the
   Twitch channel. Only a valid login (4–25 of `a-z0-9_`) is sent.

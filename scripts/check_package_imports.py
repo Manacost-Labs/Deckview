@@ -14,6 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 MODULES = (
+    "db.dust_catalog",
     "deckview.__main__",
     "deckview.config",
     "deckview.bot.application",
@@ -22,6 +23,11 @@ MODULES = (
     "deckview.handlers.arena",
     "deckview.handlers.battlegrounds",
     "deckview.handlers.health",
+    "deckview.handlers.high_resolution",
+    "deckview.handlers.managed_chats",
+    "deckview.handlers.settings",
+    "deckview.handlers.settings_screens",
+    "deckview.i18n",
     "deckview.infrastructure.async_tools",
     "deckview.infrastructure.perf_telemetry",
     "deckview.infrastructure.render_cache",
@@ -37,16 +43,28 @@ MODULES = (
     "deckview.integrations.manacost_identity",
     "deckview.integrations.wordpress",
     "deckview.keyboards.deck_actions",
+    "deckview.keyboards.main_menu",
+    "deckview.keyboards.settings",
+    "deckview.middlewares.chat_commands",
     "deckview.middlewares.flood_protection",
+    "deckview.middlewares.language",
     "deckview.repositories.card_ratings",
     "deckview.repositories.web",
     "deckview.services.archetype_service",
+    "deckview.services.bot_settings",
+    "deckview.services.card_text",
+    "deckview.services.deck_caption",
+    "deckview.services.deck_preview",
+    "deckview.services.deck_text",
     "deckview.services.health_checks",
+    "deckview.services.image_theme",
+    "deckview.services.managed_groups",
     "deckview.web.application",
     "deckview.web.dashboard",
     "deckview.workers.jobs",
     "deckview.workers.queue",
     "deckview.workers.worker",
+    "image_creator.deck_ornaments",
 )
 
 

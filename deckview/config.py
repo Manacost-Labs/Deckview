@@ -348,30 +348,6 @@ def normalize_deck_class_name(deck_class: str | None) -> str | None:
     return value
 
 
-def build_deck_caption(deck_class: str | None, deck_mode: str | None, cost: int) -> str:
-    """Формирует HTML-подпись для фото колоды: класс, режим, стоимость пыли."""
-    normalized_class = normalize_deck_class_name(deck_class)
-    class_emoji = CLASS_EMOJI_ID_MAP.get(normalized_class or "")
-    mode_text = deck_mode or "Стандарт"
-    mode_emoji = MODE_EMOJI_ID_MAP.get(mode_text)
-
-    class_line = (
-        f'<tg-emoji emoji-id="{class_emoji}">🛡️</tg-emoji> <b>Класс:</b> {normalized_class}'
-        if normalized_class and class_emoji
-        else f"<b>Класс:</b> {normalized_class or 'Неизвестно'}"
-    )
-    mode_line = (
-        f'<tg-emoji emoji-id="{mode_emoji}">🎮</tg-emoji> <b>Режим:</b> {mode_text}'
-        if mode_emoji
-        else f"<b>Режим:</b> {mode_text}"
-    )
-    return (
-        f"{class_line}\n"
-        f"{mode_line}\n"
-        f'Пыль: {cost} <tg-emoji emoji-id="{PREMIUM_EMOJI_ID}">💎</tg-emoji>'
-    )
-
-
 # ── Startup validation warnings ──────────────────────────────────────────────
 import sys as _sys
 if not TOKEN:

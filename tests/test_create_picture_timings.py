@@ -24,12 +24,18 @@ class CreatePictureTimingTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(image_creator, "retrieve_deck", AsyncMock(return_value=(response, 8, []))),
-            patch.object(image_creator, "download_cards", AsyncMock()),
+            patch.object(image_creator, "download_cards", AsyncMock()) as download,
             patch.object(image_creator, "count_cards", AsyncMock(return_value=({"123-test-card": 1}, {"123-test-card": 2}))),
             patch.object(image_creator, "get_cost_of_deck", AsyncMock(return_value=40)),
             patch.object(image_creator, "place_cards", AsyncMock(return_value=expected_image)),
         ):
             result = await image_creator.create_picture("test-code", timings=timings)
+            self.assertEqual(download.await_args.kwargs["language"], "ru")
+            await image_creator.create_picture(
+                "test-code", card_language="en", art_budget=3.0
+            )
+            self.assertEqual(download.await_args.kwargs["language"], "en")
+            self.assertEqual(download.await_args.kwargs["budget"], 3.0)
 
         self.assertEqual(result, (expected_image, 40, "Маг", "Стандарт", [123]))
         for key in (

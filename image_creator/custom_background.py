@@ -21,20 +21,19 @@ _background_cache_lock = threading.RLock()
 _background_cache: OrderedDict[tuple, Image.Image] = OrderedDict()
 BLUR_STRENGTHS = (0, 25, 50, 100)
 
-GRADIENT_PRESETS = OrderedDict(
-    [
-        ("tavern", ("🍺 Таверна", "#24140D,#B86B2F")),
-        ("arcane", ("🔮 Аркана", "#19143F,#7F5BD5")),
-        ("hearth", ("💙 Камень очага", "#10274A,#238BC5")),
-        ("ember", ("🔥 Угли", "#33140D,#D9792B")),
-        ("frost", ("❄️ Лёд", "#102A43,#7FDBFF")),
-        ("fel", ("💚 Скверна", "#122314,#76C442")),
-        ("emerald", ("🌿 Изумруд", "#102D26,#73C088")),
-        ("twilight", ("🌌 Сумерки", "#1E163D,#A15BB4")),
-        ("blood", ("🩸 Кровь", "#260B13,#B83D51")),
-        ("steel", ("⚔️ Сталь", "#17212B,#778899")),
-    ]
-)
+# key: (Russian name, English name, "#from,#to")
+GRADIENT_PRESETS = {
+    "tavern": ("🍺 Таверна", "🍺 Tavern", "#24140D,#B86B2F"),
+    "arcane": ("🔮 Аркана", "🔮 Arcane", "#19143F,#7F5BD5"),
+    "hearth": ("💙 Камень очага", "💙 Hearthstone", "#10274A,#238BC5"),
+    "ember": ("🔥 Угли", "🔥 Embers", "#33140D,#D9792B"),
+    "frost": ("❄️ Лёд", "❄️ Frost", "#102A43,#7FDBFF"),
+    "fel": ("💚 Скверна", "💚 Fel", "#122314,#76C442"),
+    "emerald": ("🌿 Изумруд", "🌿 Emerald", "#102D26,#73C088"),
+    "twilight": ("🌌 Сумерки", "🌌 Twilight", "#1E163D,#A15BB4"),
+    "blood": ("🩸 Кровь", "🩸 Blood", "#260B13,#B83D51"),
+    "steel": ("⚔️ Сталь", "⚔️ Steel", "#17212B,#778899"),
+}
 
 
 def normalize_gradient(value: str) -> str:

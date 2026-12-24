@@ -5,16 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 
-DUST_DISPLAY_OPTIONS = {
-    "normal": "Обычная",
-    "large": "Крупная",
-    "hidden": "Скрыта",
-}
-
-CLASS_ART_OPTIONS = {
-    "class": "Арт класса",
-    "logo": "Свой логотип",
-}
+DUST_DISPLAY_OPTIONS = ("normal", "large", "hidden")
+CLASS_ART_OPTIONS = ("class", "logo")
 
 CARDS_PER_ROW_OPTIONS = (0, 5, 6, 7, 8, 9, 10)
 DECK_LAYOUT_LABELS = {
@@ -22,11 +14,7 @@ DECK_LAYOUT_LABELS = {
     "extended": "Расширенная · больше 30 карт",
     "highlander": "Highlander / Reno",
 }
-MANA_CURVE_OPTIONS = {
-    "chart": "Манакривая",
-    "hidden": "Скрыта",
-    "image": "Своя картинка",
-}
+MANA_CURVE_OPTIONS = ("chart", "hidden", "image")
 
 
 def normalize_dust_display(value: Any) -> str:

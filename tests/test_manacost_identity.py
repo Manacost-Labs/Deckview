@@ -6,13 +6,8 @@ from unittest.mock import patch
 from deckview.bot import application as main
 from deckview.integrations import manacost_identity
 from deckview.repositories import web as web_db
-from image_creator.cards_placer import (
-    IMAGE_STYLE_CLASSIC,
-    IMAGE_STYLE_CUSTOM,
-    IMAGE_STYLE_PARCHMENT,
-    _build_rust_payload,
-    _make_x2_badge,
-)
+from image_creator.cards_placer import _build_rust_payload
+from image_creator.deck_ornaments import make_x2_badge
 
 
 class _Response:
@@ -181,11 +176,9 @@ class ProfileAndRenderingTests(unittest.TestCase):
         ]
         self.assertIn("profile_manacost_login", callbacks)
 
-    def test_classic_and_custom_use_white_x2_badge(self):
-        classic = _make_x2_badge(375, IMAGE_STYLE_CLASSIC)
-        custom = _make_x2_badge(375, IMAGE_STYLE_CUSTOM)
-        parchment = _make_x2_badge(375, IMAGE_STYLE_PARCHMENT)
-        self.assertEqual(classic.tobytes(), custom.tobytes())
+    def test_dark_backgrounds_use_white_x2_badge(self):
+        classic = make_x2_badge(92, on_parchment=False)
+        parchment = make_x2_badge(92, on_parchment=True)
         self.assertNotEqual(classic.tobytes(), parchment.tobytes())
         self.assertEqual(classic.mode, "RGBA")
         self.assertIsNotNone(classic.getchannel("A").getbbox())

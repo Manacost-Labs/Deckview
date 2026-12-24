@@ -37,6 +37,10 @@ sequenceDiagram
 | `deckview/bot/` | Telegram lifecycle, composition root и UX orchestration |
 | `deckview/handlers/` | изолированные aiogram routers |
 | `deckview/services/` | use cases без зависимости от Telegram |
+| `deckview/services/image_theme.py` | вид картинки и язык для личного чата, группы, `/hq` и worker ([ADR 0003](adr/0003-bot-settings-and-languages.md)) |
+| `deckview/i18n.py` | активный язык и пары текстов `tr("русский", "English")` |
+| `db/dust_catalog.py` | локальный каталог цен в пыли из API карт Манакоста |
+| `image_creator/deck_ornaments.py` | бейджи ×2 и манакривая в стиле темы, общие для Pillow и Rust |
 | `deckview/workers/queue.py` | постановка задач, дедупликация и ожидание результата |
 | `deckview/workers/jobs.py` | сериализуемые фоновые задачи и формирование ответа |
 | `deckview/workers/worker.py` | preload каталогов/ассетов и запуск RQ worker |

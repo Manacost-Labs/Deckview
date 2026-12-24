@@ -12,12 +12,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from deckview.config import WEB_CACHE_MAX_AGE_HOURS, WEB_DATABASE_PATH
+from deckview.i18n import DEFAULT_LANGUAGE, normalize_language
 
 # Guard: init_db() выполняется только один раз за процесс
 _db_initialized = False
 IMAGE_STYLE_CLASSIC = "classic"
 IMAGE_STYLE_PARCHMENT = "parchment"
 IMAGE_STYLE_CUSTOM = "custom"
+# What a user or a chat gets until somebody picks a style explicitly.
+DEFAULT_IMAGE_STYLE = IMAGE_STYLE_PARCHMENT
 VALID_IMAGE_STYLES = {
     IMAGE_STYLE_CLASSIC,
     IMAGE_STYLE_PARCHMENT,
@@ -109,16 +112,49 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("saved_image_designs", "cards_per_row_highlander", "INTEGER NOT NULL DEFAULT 0"),
         ("saved_image_designs", "mana_curve_mode", "TEXT NOT NULL DEFAULT 'chart'"),
         ("saved_image_designs", "mana_curve_image_path", "TEXT"),
+        ("bot_users", "language", f"TEXT NOT NULL DEFAULT '{DEFAULT_LANGUAGE}'"),
+        # "auto" follows the interface language.
+        ("bot_users", "card_language", "TEXT NOT NULL DEFAULT 'auto'"),
+        ("managed_chats", "language", "TEXT NOT NULL DEFAULT 'inherit'"),
     ]
     for table, column, col_def in migrations:
         try:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
         except sqlite3.OperationalError:
             pass  # колонка уже есть
+    _migrate_image_style_choice(conn)
     # Индекс по user_id создаём после того как колонка гарантированно существует
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_generated_user_id ON generated_decks(user_id)"
     )
+
+
+def _migrate_image_style_choice(conn: sqlite3.Connection) -> None:
+    """Remember who really picked a style, so the default can change for the rest.
+
+    ``image_style`` was created with DEFAULT 'classic', so a stored 'classic'
+    does not say whether the user chose it.  The rows themselves stay as they
+    are: a release that does not know this column keeps working after a rollback.
+    """
+    conn.commit()
+    # Several services start at once: the check, the column and the backfill
+    # must be one transaction.
+    conn.execute("BEGIN IMMEDIATE")
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(bot_users)")}
+    if "image_style_chosen" not in columns:
+        conn.execute(
+            "ALTER TABLE bot_users"
+            " ADD COLUMN image_style_chosen INTEGER NOT NULL DEFAULT 0"
+        )
+        conn.execute(
+            """
+            UPDATE bot_users
+            SET image_style_chosen = 1
+            WHERE image_style != ? OR personalization_revision > 0
+            """,
+            (IMAGE_STYLE_CLASSIC,),
+        )
+    conn.commit()
 
 
 def init_db() -> None:
@@ -457,8 +493,22 @@ def remove_manacost_identity(telegram_user_id: int) -> bool:
 
 
 def normalize_user_image_style(value: Any) -> str:
-    style = str(value or IMAGE_STYLE_CLASSIC).strip().lower()
-    return style if style in VALID_IMAGE_STYLES else IMAGE_STYLE_CLASSIC
+    style = str(value or DEFAULT_IMAGE_STYLE).strip().lower()
+    return style if style in VALID_IMAGE_STYLES else DEFAULT_IMAGE_STYLE
+
+
+def _row_image_style(row: sqlite3.Row | None) -> str:
+    """The style of a ``bot_users`` row; an unchosen one is today's default.
+
+    Old rows say ``classic`` without a choice. Any other style was picked, even
+    when a rolled back release saved it without the ``image_style_chosen`` mark.
+    """
+    if row is None:
+        return DEFAULT_IMAGE_STYLE
+    style = normalize_user_image_style(row["image_style"])
+    if style == "classic" and not row["image_style_chosen"]:
+        return DEFAULT_IMAGE_STYLE
+    return style
 
 
 def normalize_user_image_font(value: Any) -> str:
@@ -484,13 +534,13 @@ def normalize_background_blur(value: Any) -> int:
 
 
 def get_user_image_style(user_id: int) -> str:
-    """Return the saved deck-image style, falling back to the classic design."""
+    """Return the saved deck-image style, falling back to the default design."""
     with _get_conn() as conn:
         row = conn.execute(
-            "SELECT image_style FROM bot_users WHERE user_id = ?",
+            "SELECT image_style, image_style_chosen FROM bot_users WHERE user_id = ?",
             (int(user_id),),
         ).fetchone()
-    return normalize_user_image_style(row["image_style"] if row else None)
+    return _row_image_style(row)
 
 
 def set_user_image_style(user_id: int, image_style: str) -> str:
@@ -502,10 +552,11 @@ def set_user_image_style(user_id: int, image_style: str) -> str:
             """
             INSERT INTO bot_users (
                 user_id, username, first_name, first_seen, last_seen,
-                image_style, personalization_revision
-            ) VALUES (?, '', '', ?, ?, ?, 1)
+                image_style, image_style_chosen, personalization_revision
+            ) VALUES (?, '', '', ?, ?, ?, 1, 1)
             ON CONFLICT(user_id) DO UPDATE SET
                 image_style = excluded.image_style,
+                image_style_chosen = 1,
                 personalization_revision =
                     COALESCE(bot_users.personalization_revision, 0) + 1,
                 last_seen = excluded.last_seen
@@ -520,7 +571,8 @@ def get_user_image_settings(user_id: int) -> Dict[str, Any]:
     with _get_conn() as conn:
         row = conn.execute(
             """
-            SELECT image_style, image_font, image_text_size,
+            SELECT image_style, image_style_chosen, language, card_language,
+                   image_font, image_text_size,
                    image_dust_display, class_art_mode, custom_logo_path,
                    personalization_revision,
                    custom_background_kind,
@@ -535,7 +587,9 @@ def get_user_image_settings(user_id: int) -> Dict[str, Any]:
         ).fetchone()
     if not row:
         return {
-            "style": IMAGE_STYLE_CLASSIC,
+            "style": DEFAULT_IMAGE_STYLE,
+            "language": DEFAULT_LANGUAGE,
+            "card_language": "auto",
             "font": "auto",
             "text_size": "normal",
             "dust_display": "normal",
@@ -560,7 +614,9 @@ def get_user_image_settings(user_id: int) -> Dict[str, Any]:
     )
 
     return {
-        "style": normalize_user_image_style(row["image_style"]),
+        "style": _row_image_style(row),
+        "language": normalize_language(row["language"]),
+        "card_language": normalize_language(row["card_language"], "auto"),
         "font": normalize_user_image_font(row["image_font"]),
         "text_size": normalize_user_image_text_size(row["image_text_size"]),
         "dust_display": normalize_dust_display(row["image_dust_display"]),
@@ -583,6 +639,56 @@ def get_user_image_settings(user_id: int) -> Dict[str, Any]:
         "mana_curve_mode": normalize_mana_curve_mode(row["mana_curve_mode"]),
         "mana_curve_image_path": row["mana_curve_image_path"],
     }
+
+
+def _set_user_language_column(user_id: int, column: str, value: str) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _get_conn() as conn:
+        conn.execute(
+            f"""
+            INSERT INTO bot_users (
+                user_id, username, first_name, first_seen, last_seen, {column}
+            ) VALUES (?, '', '', ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                {column} = excluded.{column},
+                last_seen = excluded.last_seen
+            """,
+            (int(user_id), now, now, value),
+        )
+
+
+def get_user_language(user_id: int) -> str:
+    """The interface language of one user."""
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT language FROM bot_users WHERE user_id = ?", (int(user_id),)
+        ).fetchone()
+    return normalize_language(row["language"] if row else None)
+
+
+def set_user_language(user_id: int, language: str) -> str:
+    """Save the interface language and return its normalized code."""
+    selected = normalize_language(language)
+    _set_user_language_column(user_id, "language", selected)
+    return selected
+
+
+def set_user_card_language(user_id: int, language: str) -> str:
+    """Save the card-art language; "auto" follows the interface language."""
+    selected = normalize_language(language, "auto")
+    _set_user_language_column(user_id, "card_language", selected)
+    return selected
+
+
+def set_managed_chat_language(chat_id: int, language: str) -> str:
+    """Save the language of texts and cards in one chat, or "inherit"."""
+    selected = normalize_language(language, "inherit")
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE managed_chats SET language = ?, updated_at = ? WHERE chat_id = ?",
+            (selected, datetime.now(timezone.utc).isoformat(), int(chat_id)),
+        )
+    return selected
 
 
 def normalize_image_design_name(name: str) -> str:
@@ -698,7 +804,8 @@ def save_managed_chat_image_design(
     chat = get_managed_chat(chat_id)
     if not chat:
         raise ValueError("Managed chat was not found")
-    user = get_user_image_settings(user_id)
+    # "Inherit" means the person who connected the group, not the one who saves.
+    user = get_user_image_settings(int(chat.get("added_by") or user_id))
     style = str(chat.get("image_style") or "inherit")
     if style == "inherit":
         resolved_style = user["style"]
@@ -798,6 +905,7 @@ def apply_user_image_design(
             """
             UPDATE bot_users
             SET image_style = ?,
+                image_style_chosen = 1,
                 custom_background_kind = ?,
                 custom_background_value = ?,
                 custom_background_blur = ?,
@@ -868,12 +976,13 @@ def set_user_custom_background(user_id: int, kind: str, value: str) -> Dict[str,
             """
             INSERT INTO bot_users (
                 user_id, username, first_name, first_seen, last_seen,
-                image_style, custom_background_kind,
+                image_style, image_style_chosen, custom_background_kind,
                 custom_background_value, custom_background_revision,
                 personalization_revision
-            ) VALUES (?, '', '', ?, ?, 'custom', ?, ?, 1, 1)
+            ) VALUES (?, '', '', ?, ?, 'custom', 1, ?, ?, 1, 1)
             ON CONFLICT(user_id) DO UPDATE SET
                 image_style = 'custom',
+                image_style_chosen = 1,
                 custom_background_kind = excluded.custom_background_kind,
                 custom_background_value = excluded.custom_background_value,
                 custom_background_revision =
@@ -1115,11 +1224,13 @@ def set_user_background_blur(user_id: int, strength: Any) -> int:
 
 
 def clear_user_custom_background(user_id: int) -> None:
+    """Forget the uploaded background; its style gives way to the default one."""
     with _get_conn() as conn:
         conn.execute(
-            """
+            f"""
             UPDATE bot_users
-            SET image_style = 'parchment',
+            SET image_style = CASE image_style
+                    WHEN 'custom' THEN '{DEFAULT_IMAGE_STYLE}' ELSE image_style END,
                 custom_background_kind = NULL,
                 custom_background_value = NULL,
                 custom_background_blur = 0,
@@ -1140,6 +1251,7 @@ def register_managed_chat(
     added_by: int | None,
     *,
     is_active: bool = True,
+    replace_owner: bool = False,
 ) -> None:
     now = datetime.now(timezone.utc).isoformat()
     manager_id = (
@@ -1158,7 +1270,13 @@ def register_managed_chat(
             ON CONFLICT(chat_id) DO UPDATE SET
                 title = excluded.title,
                 chat_type = excluded.chat_type,
-                added_by = COALESCE(excluded.added_by, managed_chats.added_by),
+                -- The group follows the settings of this person, so another
+                -- one takes over only on request or when the bot comes back.
+                added_by = CASE
+                    WHEN ? OR managed_chats.is_active = 0
+                    THEN excluded.added_by
+                    ELSE COALESCE(managed_chats.added_by, excluded.added_by)
+                END,
                 is_active = excluded.is_active,
                 updated_at = excluded.updated_at
             """,
@@ -1170,6 +1288,7 @@ def register_managed_chat(
                 1 if is_active else 0,
                 now,
                 now,
+                1 if replace_owner else 0,
             ),
         )
         if manager_id is not None:
@@ -1286,6 +1405,28 @@ def set_managed_chat_custom_background(
             ),
         )
     return get_managed_chat(chat_id)
+
+
+def clear_managed_chat_custom_background(chat_id: int) -> None:
+    """Forget a chat's own background; the chat inherits the style again."""
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE managed_chats
+            SET image_style = CASE image_style
+                    WHEN 'custom' THEN 'inherit' ELSE image_style END,
+                custom_background_kind = NULL,
+                custom_background_value = NULL,
+                custom_background_blur = 0,
+                custom_background_revision =
+                    COALESCE(custom_background_revision, 0) + 1,
+                personalization_revision =
+                    COALESCE(personalization_revision, 0) + 1,
+                updated_at = ?
+            WHERE chat_id = ?
+            """,
+            (datetime.now(timezone.utc).isoformat(), int(chat_id)),
+        )
 
 
 def set_managed_chat_background_blur(chat_id: int, strength: Any) -> int:

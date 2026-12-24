@@ -22,6 +22,8 @@ from deckview.config import (
     MANACOST_PUBLIC_API_KEY,
     MANACOST_PUBLIC_API_TIMEOUT,
 )
+from deckview.i18n import DEFAULT_LANGUAGE, current_language, tr
+
 _API_ORIGIN_URL = os.getenv(
     "MANACOST_PUBLIC_API_ORIGIN_URL",
     MANACOST_PUBLIC_API_BASE_URL,
@@ -690,10 +692,12 @@ def get_card_full_art(card_id: str) -> bytes:
     return _cached(key, _IMAGE_CACHE_TTL_SECONDS, load)
 
 
-def _reply_image(card_id: str) -> bytes:
+def _reply_image(card_id: str, language: str = DEFAULT_LANGUAGE) -> bytes:
     from deckview.integrations.hq_renders import render_path
 
-    path = render_path(card_id)
+    path = render_path(card_id, language=language)
+    if path is None and language != DEFAULT_LANGUAGE:
+        path = render_path(card_id)
     if path:
         try:
             return path.read_bytes()
@@ -715,6 +719,7 @@ def get_card_bundle_with_fallback(
     local_card: dict | None = None,
     *,
     card_format: str = "wild",
+    language: str = DEFAULT_LANGUAGE,
 ) -> tuple[dict, bytes]:
     """Fetch metadata with fallback and the Manacost card render concurrently."""
     candidate = local_card or {}
@@ -738,7 +743,7 @@ def get_card_bundle_with_fallback(
             candidate,
             card_format=card_format,
         )
-        image_future = executor.submit(_reply_image, card_id)
+        image_future = executor.submit(_reply_image, card_id, language)
         return card_future.result(), image_future.result()
 
 
@@ -851,6 +856,13 @@ def get_deck(deck_id: str) -> dict | None:
     return None
 
 
+def archetype_name(archetype: dict[str, Any]) -> str | None:
+    """The API has the Russian name in ``localizedName`` and the English in ``name``."""
+    russian = archetype.get("localizedName")
+    english = archetype.get("name")
+    return tr(russian or english or "", english or russian or "") or None
+
+
 def best_decks_by_archetype(
     format_id_or_name: int | str,
     archetype_slugs: Iterable[str] | None = None,
@@ -931,8 +943,8 @@ def find_decks_with_cards(
                     "id": raw.get("deckId"),
                     "deck_id": raw.get("deckId"),
                     "deck_code": code,
-                    "deck_name": archetype.get("localizedName") or archetype.get("name") or "Колода",
-                    "archetype_name": archetype.get("localizedName") or archetype.get("name"),
+                    "deck_name": archetype_name(archetype) or tr("Колода", "Deck"),
+                    "archetype_name": archetype_name(archetype),
                     "format": raw.get("format") or card_format,
                     "games": int(metrics.get("games") or 0),
                     "winrate": metrics.get("winratePercent"),
@@ -944,7 +956,10 @@ def find_decks_with_cards(
 
 
 def remember_search(decks: list[dict]) -> str:
-    identity = "\n".join(str(deck.get("deck_id") or "") for deck in decks)
+    # The remembered names are already translated, so languages do not mix.
+    identity = "\n".join(
+        (current_language(), *(str(deck.get("deck_id") or "") for deck in decks))
+    )
     token = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:12]
     with _lock:
         _search_lookup[token] = (time.monotonic(), list(decks))
@@ -965,8 +980,8 @@ def api_deck_to_bot(deck: dict) -> dict:
     return {
         "id": None,
         "deck_code": deck.get("deckCode"),
-        "deck_name": archetype.get("localizedName") or archetype.get("name") or "Колода",
-        "archetype_name": archetype.get("localizedName") or archetype.get("name"),
+        "deck_name": archetype_name(archetype) or tr("Колода", "Deck"),
+        "archetype_name": archetype_name(archetype),
         "deck_mode": "Вольный" if deck.get("format") == "wild" else "Стандарт",
         "games": int(metrics.get("games") or 0),
         "winrate": metrics.get("winratePercent"),

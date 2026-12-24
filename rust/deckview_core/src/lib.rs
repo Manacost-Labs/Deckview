@@ -20,8 +20,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
+mod ornaments;
+
+use ornaments::{draw_parchment_mana_curve, em_scale, make_x2_badge, x2_badge_origin};
+
 const SCHEMA_VERSION: i64 = 2;
-const RENDERER_VERSION: &str = "deckview-native/0.3.0";
+const RENDERER_VERSION: &str = "deckview-native/0.4.0";
+/// Deck title size before the user's scale, the same for every style.
+const TITLE_EM: f32 = 96.0;
 const MAX_CARD_COUNT: usize = 100;
 const MAX_CANVAS_SIDE: u32 = 16_384;
 const MAX_CANVAS_PIXELS: u64 = 100_000_000;
@@ -141,16 +147,7 @@ struct BackgroundCacheKey {
     blur: u32,
 }
 
-#[derive(Debug)]
-struct PreparedCard {
-    cell: RgbaImage,
-    offset_x: i64,
-    offset_y: i64,
-    visible_w: u32,
-    visible_h: u32,
-}
-
-static CARD_CACHE: OnceLock<Mutex<HashMap<CardCacheKey, Arc<PreparedCard>>>> = OnceLock::new();
+static CARD_CACHE: OnceLock<Mutex<HashMap<CardCacheKey, Arc<RgbaImage>>>> = OnceLock::new();
 static BACKGROUND_CACHE: OnceLock<Mutex<HashMap<BackgroundCacheKey, Arc<RgbaImage>>>> =
     OnceLock::new();
 static RENDER_POOL: OnceLock<Result<ThreadPool, String>> = OnceLock::new();
@@ -158,7 +155,7 @@ static BACKGROUND_CACHE_HITS: AtomicUsize = AtomicUsize::new(0);
 static BACKGROUND_CACHE_MISSES: AtomicUsize = AtomicUsize::new(0);
 static BACKGROUND_CACHE_EVICTIONS: AtomicUsize = AtomicUsize::new(0);
 
-fn card_cache() -> &'static Mutex<HashMap<CardCacheKey, Arc<PreparedCard>>> {
+fn card_cache() -> &'static Mutex<HashMap<CardCacheKey, Arc<RgbaImage>>> {
     CARD_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -883,7 +880,7 @@ fn prepare_card(
     cell_w: u32,
     cell_h: u32,
     renderer_version: &str,
-) -> Result<Arc<PreparedCard>, String> {
+) -> Result<Arc<RgbaImage>, String> {
     let (source_len, source_mtime_ns) = source_revision(&card.path);
     let key = CardCacheKey {
         renderer_version: renderer_version.to_string(),
@@ -910,15 +907,8 @@ fn prepare_card(
     if card.is_side {
         tint_side(&mut cropped);
     }
-    let (cell, offset_x, offset_y, visible_w, visible_h) =
-        fit_image(&cropped, cell_w, cell_h, &card.card_type);
-    let prepared = Arc::new(PreparedCard {
-        cell,
-        offset_x,
-        offset_y,
-        visible_w,
-        visible_h,
-    });
+    let (cell, ..) = fit_image(&cropped, cell_w, cell_h, &card.card_type);
+    let prepared = Arc::new(cell);
 
     let mut cache = card_cache()
         .lock()
@@ -995,10 +985,10 @@ fn draw_title(
         return;
     }
     if let Some(font) = font {
-        let (fill, shadow, base_size) = if style == ImageStyle::Parchment {
-            (Rgba([48, 37, 28, 255]), Rgba([239, 207, 140, 220]), 98.0)
+        let (fill, shadow) = if style == ImageStyle::Parchment {
+            (Rgba([48, 37, 28, 255]), Rgba([239, 207, 140, 220]))
         } else {
-            (Rgba([255, 255, 255, 255]), Rgba([20, 24, 30, 255]), 82.0)
+            (Rgba([255, 255, 255, 255]), Rgba([20, 24, 30, 255]))
         };
         draw_centered_text(
             image,
@@ -1008,7 +998,7 @@ fn draw_title(
             (top_margin / 2) as i32,
             CenteredTextStyle {
                 max_width: width as i32 - 120,
-                start_size: base_size * title_scale,
+                start_size: em_scale(font, TITLE_EM * title_scale).y,
                 fill,
                 shadow,
             },
@@ -1016,67 +1006,22 @@ fn draw_title(
     }
 }
 
-fn make_x2_badge(width: u32, height: u32, font: Option<&FontArc>, style: ImageStyle) -> RgbaImage {
-    let mut badge = RgbaImage::new(width.max(1), height.max(1));
-    let Some(font) = font else {
-        return badge;
-    };
-    let (fill, shadow, line) = if style == ImageStyle::Parchment {
-        (
-            Rgba([63, 39, 25, 255]),
-            Rgba([224, 178, 87, 230]),
-            Rgba([137, 89, 41, 205]),
-        )
-    } else {
-        (
-            Rgba([255, 255, 255, 255]),
-            Rgba([20, 25, 32, 235]),
-            Rgba([255, 255, 255, 218]),
-        )
-    };
-    let scale = PxScale::from((height as f32 * 0.54).max(22.0));
-    let text = "×2";
-    let text_w = text_width(font, scale, text);
-    let center_x = width as i32 / 2;
-    let center_y = height as i32 / 2;
-    let left_end = center_x - text_w / 2 - 10;
-    let right_start = center_x + text_w / 2 + 10;
-    let line_y = center_y + 3;
-    if left_end > 8 {
-        draw_line_segment_mut(
-            &mut badge,
-            (8.0, line_y as f32),
-            (left_end as f32, line_y as f32),
-            line,
-        );
+/// Format a dust price as `19 420`.
+fn group_thousands(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(' ');
+        }
+        out.push(digit);
     }
-    if right_start < width as i32 - 8 {
-        draw_line_segment_mut(
-            &mut badge,
-            (right_start as f32, line_y as f32),
-            ((width as i32 - 8) as f32, line_y as f32),
-            line,
-        );
-    }
-    draw_centered_text(
-        &mut badge,
-        font,
-        text,
-        center_x,
-        center_y,
-        CenteredTextStyle {
-            max_width: width as i32,
-            start_size: height as f32 * 0.54,
-            fill,
-            shadow,
-        },
-    );
-    badge
+    out
 }
 
 fn draw_dust(
     image: &mut RgbaImage,
-    dust_text: &str,
+    deck_cost: i64,
     dust_asset_path: &str,
     font: Option<&FontArc>,
     cards_bottom_y: u32,
@@ -1091,57 +1036,21 @@ fn draw_dust(
         None => return,
     };
     let scale_factor = if mode == DustMode::Large { 1.28 } else { 1.0 };
-    let scale = PxScale::from(
-        if style == ImageStyle::Parchment {
-            132.0
-        } else {
-            108.0
-        } * scale_factor,
-    );
-    let display_text = if style == ImageStyle::Parchment {
-        dust_text
-            .parse::<i64>()
-            .map(|value| {
-                let digits = value.to_string();
-                let mut out = String::new();
-                for (index, character) in digits.chars().rev().enumerate() {
-                    if index > 0 && index % 3 == 0 {
-                        out.push(' ');
-                    }
-                    out.push(character);
-                }
-                out.chars().rev().collect::<String>()
-            })
-            .unwrap_or_else(|_| dust_text.to_string())
-    } else {
-        dust_text.to_string()
-    };
+    let scale = em_scale(font, 108.0 * scale_factor);
+    let display_text = group_thousands(deck_cost);
     let text_w = text_width(font, scale, &display_text).max(1);
-    let text_h = (if style == ImageStyle::Parchment {
-        126.0
-    } else {
-        106.0
-    } * scale_factor) as i32;
+    let text_h = (126.0 * scale_factor) as i32;
     let mut dust = load_rgba(dust_asset_path)
         .map(trim_transparent)
         .unwrap_or_else(|| RgbaImage::new(1, 1));
-    let dust_scale = if style == ImageStyle::Parchment {
-        0.82
-    } else {
-        1.1
-    };
-    let dust_w = ((text_h as f32) * dust_scale).round().max(72.0) as u32;
+    let dust_w = ((text_h as f32) * 0.82).round().max(72.0) as u32;
     let dust_h =
         ((dust_w as f32) * dust.height() as f32 / dust.width().max(1) as f32).round() as u32;
     dust =
         resize_rgba(&dust, dust_w.max(1), dust_h.max(1)).unwrap_or_else(|_| RgbaImage::new(1, 1));
     let footer_h = image.height().saturating_sub(cards_bottom_y).max(1);
     let center_y = cards_bottom_y as i32 + ((footer_h as f32) * 0.6) as i32;
-    let spacing = if style == ImageStyle::Parchment {
-        12
-    } else {
-        15
-    };
+    let spacing = 12;
     let total_w = text_w + spacing + dust_w as i32;
     let start_x = (image.width() as i32 - total_w) / 2;
     let text_y = center_y - text_h / 2;
@@ -1220,16 +1129,18 @@ fn draw_mana_curve(
     }
     let max_count = curve.iter().copied().max().unwrap_or(1).max(1);
     let chart_w = 900u32.min(footer_slot_w);
-    let chart_h = 380u32.min(
-        ((footer_slot_h as f32)
-            * if style == ImageStyle::Parchment {
-                0.78
-            } else {
-                0.75
-            }) as u32,
-    );
+    let chart_h = 380u32.min(((footer_slot_h as f32) * 0.75) as u32);
     let chart_x = (footer_margin + (footer_slot_w.saturating_sub(chart_w)) / 2) as i32;
     let chart_y = (footer_slot_y + (footer_slot_h.saturating_sub(chart_h)) / 2) as i32;
+    if style == ImageStyle::Parchment {
+        draw_parchment_mana_curve(
+            image,
+            &curve,
+            (chart_x, chart_y, chart_w as i32, chart_h as i32),
+            font,
+        );
+        return;
+    }
     if style == ImageStyle::Classic {
         draw_filled_rect_mut(
             image,
@@ -1237,19 +1148,11 @@ fn draw_mana_curve(
             Rgba([6, 10, 16, 220]),
         );
     }
-    let gap = if style == ImageStyle::Parchment {
-        14u32
-    } else {
-        10u32
-    };
+    let gap = 10u32;
     let bar_w = ((chart_w - gap * 7) / 8).max(10);
     let base_y = chart_y + chart_h as i32;
-    if style != ImageStyle::Classic {
-        let line = if style == ImageStyle::Parchment {
-            Rgba([89, 55, 31, 220])
-        } else {
-            Rgba([244, 249, 255, 220])
-        };
+    if style == ImageStyle::Custom {
+        let line = Rgba([244, 249, 255, 220]);
         draw_line_segment_mut(
             image,
             (chart_x as f32, base_y as f32),
@@ -1271,15 +1174,7 @@ fn draw_mana_curve(
         let bar_h = ((curve[i] as f32 / max_count as f32) * (chart_h as f32 - 20.0)) as i32;
         let x0 = chart_x + i as i32 * (bar_w as i32 + gap as i32);
         let y0 = base_y - bar_h;
-        let color = if style == ImageStyle::Parchment {
-            [
-                64 + i as u8 * 2,
-                154u8.saturating_sub(i as u8 * 10),
-                211u8.saturating_sub(i as u8 * 9),
-            ]
-        } else {
-            colors[i]
-        };
+        let color = colors[i];
         if bar_h > 0 {
             if style == ImageStyle::Custom {
                 draw_filled_rect_mut(
@@ -1300,13 +1195,9 @@ fn draw_mana_curve(
             } else {
                 i.to_string()
             };
-            let scale = PxScale::from(36.0);
+            let scale = em_scale(font, 32.0);
             let tx = x0 + bar_w as i32 / 2 - text_width(font, scale, &label) / 2;
-            let label_color = if style == ImageStyle::Parchment {
-                Rgba([58, 39, 27, 255])
-            } else {
-                Rgba([245, 249, 255, 255])
-            };
+            let label_color = Rgba([245, 249, 255, 255]);
             if style == ImageStyle::Custom {
                 for dx in [-2, -1, 1, 2] {
                     for dy in [-2, -1, 1, 2] {
@@ -1323,23 +1214,21 @@ fn draw_mana_curve(
                 }
             }
             draw_text_mut(image, label_color, tx, base_y + 20, scale, font, &label);
-            if curve[i] > 0 && style != ImageStyle::Classic {
+            if curve[i] > 0 && style == ImageStyle::Custom {
                 let count = curve[i].to_string();
-                let count_scale = PxScale::from(30.0);
+                let count_scale = em_scale(font, 27.0);
                 let count_x = x0 + bar_w as i32 / 2 - text_width(font, count_scale, &count) / 2;
-                if style == ImageStyle::Custom {
-                    for dx in [-2, -1, 1, 2] {
-                        for dy in [-2, -1, 1, 2] {
-                            draw_text_mut(
-                                image,
-                                Rgba([13, 18, 25, 235]),
-                                count_x + dx,
-                                y0 - 34 + dy,
-                                count_scale,
-                                font,
-                                &count,
-                            );
-                        }
+                for dx in [-2, -1, 1, 2] {
+                    for dy in [-2, -1, 1, 2] {
+                        draw_text_mut(
+                            image,
+                            Rgba([13, 18, 25, 235]),
+                            count_x + dx,
+                            y0 - 34 + dy,
+                            count_scale,
+                            font,
+                            &count,
+                        );
                     }
                 }
                 draw_text_mut(
@@ -1780,21 +1669,13 @@ fn render_deck_image_inner(input: RenderInput) -> Result<Vec<u8>, String> {
         );
     }
 
-    let water_size = if n_cards <= 18 {
-        (214, 121)
-    } else if n_cards <= 32 {
-        (141, 80)
-    } else {
-        (124, 70)
-    };
-    let water = make_x2_badge(
-        water_size.0,
-        water_size.1,
+    let badge = make_x2_badge(
+        input.row_gap,
         ornament_font.as_ref().or(font.as_ref()),
-        input.background.style,
+        input.background.style == ImageStyle::Parchment,
     );
 
-    let prepared_cards: Vec<Arc<PreparedCard>> = render_pool()?.install(|| {
+    let prepared_cards: Vec<Arc<RgbaImage>> = render_pool()?.install(|| {
         input
             .cards
             .par_iter()
@@ -1802,27 +1683,19 @@ fn render_deck_image_inner(input: RenderInput) -> Result<Vec<u8>, String> {
             .collect::<Result<Vec<_>, _>>()
     })?;
 
+    let mut badge_origins = Vec::new();
     let mut col = 0u32;
     let mut row = input.top_margin;
     for (card, prepared) in input.cards.iter().zip(prepared_cards.iter()) {
-        overlay(&mut canvas, &prepared.cell, col as i64, row as i64);
-        if card.count == 2 && water.width() > 1 && water.height() > 1 {
-            let drop = 12i64.max(28i64.min((prepared.visible_h / 20) as i64));
-            let mut wx = col as i64
-                + prepared.offset_x
-                + ((prepared.visible_w as i64 - water.width() as i64).max(0) / 2);
-            let mut wy = row as i64 + prepared.offset_y + prepared.visible_h as i64 + drop;
-            let next_row_y = row as i64 + cell_h as i64 + input.row_gap as i64;
-            let max_wy = next_row_y - water.height() as i64 - 2;
-            if wy > max_wy {
-                wy = max_wy;
-            }
-            wy = wy.max(row as i64 + prepared.offset_y + prepared.visible_h as i64);
-            wx = wx.max(0).min(canvas.width() as i64 - water.width() as i64);
-            wy = wy
-                .max(0)
-                .min(canvas.height() as i64 - water.height() as i64);
-            overlay(&mut canvas, &water, wx, wy);
+        overlay(&mut canvas, prepared, col as i64, row as i64);
+        if card.count == 2 {
+            badge_origins.push(x2_badge_origin(
+                col,
+                row,
+                (cell_w, cell_h),
+                input.row_gap,
+                badge.dimensions(),
+            ));
         }
         col += cell_w;
         if col >= width {
@@ -1834,13 +1707,9 @@ fn render_deck_image_inner(input: RenderInput) -> Result<Vec<u8>, String> {
     let cards_bottom_y = n_rows * (cell_h + input.row_gap) + input.top_margin;
     draw_dust(
         &mut canvas,
-        &input.deck_cost.to_string(),
+        input.deck_cost,
         &input.dust_asset_path,
-        if input.background.style == ImageStyle::Parchment {
-            ornament_font.as_ref().or(font.as_ref())
-        } else {
-            font.as_ref()
-        },
+        ornament_font.as_ref().or(font.as_ref()),
         cards_bottom_y,
         input.background.style,
         input.dust_mode,
@@ -1849,11 +1718,7 @@ fn render_deck_image_inner(input: RenderInput) -> Result<Vec<u8>, String> {
         &mut canvas,
         &input.cards,
         cards_bottom_y,
-        if input.background.style == ImageStyle::Parchment {
-            ornament_font.as_ref().or(font.as_ref())
-        } else {
-            font.as_ref()
-        },
+        ornament_font.as_ref().or(font.as_ref()),
         input.background.style,
         input.mana_curve_mode,
         &input.mana_curve_path,
@@ -1865,6 +1730,10 @@ fn render_deck_image_inner(input: RenderInput) -> Result<Vec<u8>, String> {
             cards_bottom_y,
             input.class_art_mode,
         );
+    }
+    // Multipliers go last: the class illustration reaches into the last gap.
+    for (x, y) in badge_origins {
+        overlay(&mut canvas, &badge, x, y);
     }
     draw_runes(&mut canvas, &input.runes);
 
@@ -1945,7 +1814,7 @@ fn renderer_info() -> PyResult<(String, usize, usize)> {
         .map_err(|_| PyValueError::new_err("native card cache lock poisoned"))?
         .len();
     Ok((
-        "deckview_core/0.3.0".to_string(),
+        "deckview_core/0.4.0".to_string(),
         configured_threads(),
         cached_cards,
     ))
@@ -1990,6 +1859,14 @@ mod tests {
         let gradient = make_gradient(31, 17).expect("test gradient must build");
         assert_eq!(gradient.dimensions(), (31, 17));
         assert!(gradient.pixels().all(|pixel| pixel.0[3] == 255));
+    }
+
+    #[test]
+    fn dust_price_groups_thousands() {
+        assert_eq!(group_thousands(0), "0");
+        assert_eq!(group_thousands(940), "940");
+        assert_eq!(group_thousands(19_420), "19 420");
+        assert_eq!(group_thousands(1_000_000), "1 000 000");
     }
 
     #[test]

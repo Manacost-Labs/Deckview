@@ -13,6 +13,61 @@ from PIL import Image
 from deckview.workers import jobs as deckview_jobs
 
 
+class EnglishDeckMessageTests(unittest.TestCase):
+    def test_english_reaches_the_cards_the_cache_and_the_buttons(self):
+        bot = SimpleNamespace(
+            delete_message=AsyncMock(),
+            send_photo=AsyncMock(
+                return_value=SimpleNamespace(photo=[SimpleNamespace(file_id="photo")])
+            ),
+            session=SimpleNamespace(close=AsyncMock()),
+        )
+        picture = (Image.new("RGB", (32, 32)), 1600, "Маг", "Стандарт", [123])
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(deckview_jobs, "_TMP_DIR", temp_dir),
+            patch.object(deckview_jobs, "_build_bot", return_value=bot),
+            patch.object(deckview_jobs, "get_current_job", return_value=None),
+            patch.object(deckview_jobs, "init_ratings_db"),
+            patch.object(deckview_jobs, "init_web_db"),
+            patch.object(deckview_jobs, "lookup_render_cache", return_value=None) as lookup,
+            patch.object(deckview_jobs, "acquire_render_lock", return_value=None) as lock,
+            patch.object(
+                deckview_jobs, "create_picture", AsyncMock(return_value=picture)
+            ) as create_picture,
+            patch.object(
+                deckview_jobs,
+                "_recognize_archetype",
+                AsyncMock(return_value={"success": False}),
+            ),
+            patch.object(deckview_jobs, "add_generated_with_cards", return_value=1) as saved,
+            patch.object(deckview_jobs, "add_bot_event"),
+            patch.object(deckview_jobs, "store_render_cache", return_value=None) as store,
+            patch.object(deckview_jobs, "emit_render_timing"),
+        ):
+            result = deckview_jobs.render_deck_message_job(
+                {
+                    "deck_code": "code",
+                    "chat_id": 1,
+                    "chat_type": "private",
+                    "language": "en",
+                    "card_language": "en",
+                }
+            )
+
+        self.assertTrue(result["ok"])
+        for step in (lookup, lock, create_picture, store):
+            self.assertEqual(step.call_args.kwargs["card_language"], "en", step)
+        message = bot.send_photo.await_args.kwargs
+        buttons = [
+            button.text for row in message["reply_markup"].inline_keyboard for button in row
+        ]
+        self.assertEqual(buttons, ["Copy deck code", "Download", "Save"])
+        self.assertNotRegex(message["caption"], "[а-яё]")
+        # Storage and statistics keep one name for a class.
+        self.assertEqual(saved.call_args.kwargs["deck_class"], "Маг")
+
+
 class TelegramWorkerPerformanceTests(unittest.IsolatedAsyncioTestCase):
     async def test_successful_job_emits_complete_timing(self):
         observed = {}
@@ -110,9 +165,8 @@ class TelegramWorkerPerformanceTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(deckview_jobs, "get_current_job", return_value=None),
                 patch.object(deckview_jobs, "init_ratings_db"),
                 patch.object(deckview_jobs, "init_web_db"),
-                patch.object(
-                    deckview_jobs,
-                    "get_user_image_settings",
+                patch(
+                    "deckview.services.image_theme.get_user_image_settings",
                     return_value=current_settings,
                 ),
                 patch.object(deckview_jobs, "lookup_render_cache", return_value=None),

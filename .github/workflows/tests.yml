@@ -60,7 +60,8 @@ jobs:
           .native-venv/bin/python -c "import deckview_core; print(deckview_core.renderer_info())"
           .native-venv/bin/python scripts/smoke_native_renderer.py
           .native-venv/bin/python -m unittest \
-            tests.test_native_renderer tests.test_rust_stress_script -v
+            tests.test_native_renderer tests.test_rust_stress_script \
+            tests.test_deck_ornaments -v
 
   test:
     name: Python 3.11 / architecture and regressions

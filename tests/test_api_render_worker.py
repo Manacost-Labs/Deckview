@@ -49,6 +49,29 @@ class ApiRenderWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error_code"], "INVALID_IMAGE_STYLE")
         create_picture.assert_not_awaited()
 
+    async def test_english_cards_reach_every_step(self):
+        picture = (object(), 100, "Маг", "Стандарт", [1])
+        with (
+            patch.object(jobs, "init_web_db"),
+            patch.object(jobs, "lookup_render_cache", return_value=None) as lookup,
+            patch.object(jobs, "acquire_render_lock", return_value=None) as lock,
+            patch.object(
+                jobs, "create_picture", new=AsyncMock(return_value=picture)
+            ) as create_picture,
+            patch.object(jobs, "write_rendered_jpeg", return_value=True),
+            patch.object(jobs, "store_render_cache", return_value=None) as store,
+            patch.object(jobs, "add_generated_with_cards"),
+            patch.object(jobs, "emit_render_timing"),
+        ):
+            result = await jobs._render_api_deck_job(
+                {"deck_code": "code", "image_style": "classic", "card_language": "en"}
+            )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["card_language"], "en")
+        for step in (lookup, lock, create_picture, store):
+            self.assertEqual(step.call_args.kwargs["card_language"], "en", step)
+
 
 if __name__ == "__main__":
     unittest.main()

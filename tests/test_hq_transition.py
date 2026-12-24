@@ -43,20 +43,34 @@ class TransitionTests(unittest.TestCase):
             deck_class=None, deck_mode=None, card_dbf_ids=[1], fallback=fallback,
         )
 
-    def test_v2_hit_preserves_file_id_and_v3_wins(self):
-        with patch.object(cache, "_KEY_VERSION", 2), patch.dict(
-            os.environ, DECKVIEW_CARD_ASSET_VERSION="arena-image-v2"
-        ):
+    def test_pictures_of_the_previous_key_version_are_drawn_again(self):
+        # They show the old dust price and the old copy badges.
+        with patch.object(cache, "_KEY_VERSION", cache._KEY_VERSION - 1):
             old = self.store()
-        hit = cache.lookup_render_cache("deck", "name")
-        self.assertEqual(hit["cache_key"], old["cache_key"])
-        self.assertEqual(hit["source"], "legacy")
-        self.redis.get.return_value = "telegram"
-        self.assertEqual(photo.get_telegram_photo_file_id(hit["cache_key"]), "telegram")
-        self.redis.get.assert_called_once_with(photo._key(old["cache_key"]))
+        self.assertIsNone(cache.lookup_render_cache("deck", "name"))
+        # The "download" button under an old message still finds its picture.
+        self.assertEqual(
+            cache.lookup_render_cache_by_key(old["cache_key"])["cache_key"],
+            old["cache_key"],
+        )
         current = self.store()
+        self.assertNotEqual(current["cache_key"], old["cache_key"])
         self.assertEqual(cache.lookup_render_cache("deck", "name")["cache_key"],
                          current["cache_key"])
+
+    def test_card_languages_and_dust_revisions_do_not_share_pictures(self):
+        russian = cache.build_render_cache_key("deck", "name")
+        self.assertNotEqual(
+            russian, cache.build_render_cache_key("deck", "name", card_language="en")
+        )
+        self.store()
+        self.assertIsNone(
+            cache.lookup_render_cache("deck", "name", card_language="en")
+        )
+        with patch.object(cache, "dust_catalog_revision", return_value="new prices"):
+            self.assertNotEqual(russian, cache.build_render_cache_key("deck", "name"))
+            self.assertIsNone(cache.lookup_render_cache("deck", "name"))
+        self.assertIsNotNone(cache.lookup_render_cache("deck", "name"))
 
     def test_fallback_expiry_and_recovery(self):
         old = self.store(True)
@@ -94,12 +108,13 @@ class TransitionTests(unittest.TestCase):
     def test_two_decks_share_bounded_workers_and_deadline(self):
         release = threading.Event()
 
-        def slow(key):
+        def slow(key, _source):
             release.wait(2)
             return None
 
-        with ThreadPoolExecutor(6) as pool, patch.object(hq, "_POOL", pool), \
-                patch.object(hq, "_BUDGET", 0.1), patch.object(hq, "_fetch", side_effect=slow) as fetch:
+        with ThreadPoolExecutor(6) as pool, \
+                patch.dict(hq._SOURCES, ru=hq._SOURCES["ru"]._replace(pool=pool, budget=0.1)), \
+                patch.object(hq, "_fetch", side_effect=slow) as fetch:
             try:
                 start = time.monotonic()
                 with ThreadPoolExecutor(2) as callers:
@@ -109,6 +124,49 @@ class TransitionTests(unittest.TestCase):
                 self.assertTrue(all(len(r) == 40 and not any(r.values()) for r in results))
             finally:
                 release.set()
+
+    def test_kept_pictures_do_not_wait_for_the_downloads_of_others(self):
+        digest = hashlib.sha256(b"kept").digest()
+        kept = self.folder / f"KEPT.{digest.hex()}.webp"
+        kept.write_bytes(b"kept")
+        (self.folder / "KEPT.sha256").write_bytes(digest)
+        release = threading.Event()
+        with ThreadPoolExecutor(1) as pool, \
+                patch.dict(hq._SOURCES, ru=hq._SOURCES["ru"]._replace(pool=pool, budget=5)), \
+                patch.object(hq, "_fetch", side_effect=lambda *_: release.wait(5) and None):
+            try:
+                pool.submit(hq.render_paths, ["SLOW"])
+                start = time.monotonic()
+                self.assertEqual(hq.render_path("KEPT"), kept)
+                # A download of another picture can hold the same shared lock.
+                with hq._lock(self.folder, "KEPT"):
+                    self.assertEqual(hq.render_path("KEPT"), kept)
+                self.assertLess(time.monotonic() - start, 1)
+            finally:
+                release.set()
+
+    def test_a_caller_in_a_hurry_leaves_the_download_running(self):
+        release = threading.Event()
+
+        def slow(*_):
+            release.wait(5)
+            return b"late"
+
+        with ThreadPoolExecutor(1) as pool, \
+                patch.dict(hq._SOURCES, en=hq._SOURCES["en"]._replace(pool=pool)), \
+                patch.object(hq, "_fetch", side_effect=slow), \
+                patch.object(hq.Image, "open") as op:
+            image = op.return_value.__enter__.return_value
+            image.width, image.height, image.is_animated = 512, 718, False
+            try:
+                start = time.monotonic()
+                paths = hq.render_paths(["A"], language="en", budget=0.1)
+                self.assertLess(time.monotonic() - start, 1)
+                self.assertEqual(paths, {"A": None})
+            finally:
+                release.set()
+            pool.shutdown()
+            self.assertEqual(hq.render_path("A", language="en").read_bytes(), b"late")
 
     def test_prune_skips_locked_and_removes_expired(self):
         files = [self.folder / name for name in (".sweep", "A.miss", "B.miss", "C.webp")]
@@ -128,7 +186,7 @@ class TransitionTests(unittest.TestCase):
         with patch.object(hq, "get_http_session", return_value=session), \
                 patch.object(hq, "time", Mock(monotonic=Mock(side_effect=[1, 5]))):
             with self.assertRaises(hq.requests.Timeout):
-                hq._fetch("A")
+                hq._fetch("A", hq._SOURCES["ru"])
 
     def test_unchanged_refresh_preserves_native_cache_key(self):
         with patch.object(hq, "_fetch", side_effect=[b"one", b"one", b"two"]), \

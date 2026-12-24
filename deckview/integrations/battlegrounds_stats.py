@@ -7,6 +7,7 @@ API: https://static.zerotoheroes.com/api/bgs/comp-stats/{period}/overview-from-h
 
 import time
 
+from deckview.i18n import format_number, tr
 from framework.http_session import get_http_session
 
 # ─── Константы ────────────────────────────────────────────────────────────────
@@ -18,10 +19,10 @@ _API_URL = (
 CACHE_TTL = 3600  # 1 час
 MIN_GAMES = 500   # минимальный порог партий для отображения
 
-PERIOD_LABEL: dict[str, str] = {
-    "last-patch": "Патч",
-    "past-seven": "7 дней",
-    "past-three": "3 дня",
+PERIOD_LABEL: dict[str, tuple[str, str]] = {
+    "last-patch": ("Патч", "Patch"),
+    "past-seven": ("7 дней", "7 days"),
+    "past-three": ("3 дня", "3 days"),
 }
 
 # ─── Tribe emoji IDs ───────────────────────────────────────────────────────────
@@ -155,8 +156,8 @@ def format_comps_message(data: dict, period: str) -> str:
     """Строит HTML-сообщение для команды /comps."""
     all_comps = data.get("compStats", [])
     total_dp = data.get("dataPoints", 0)
-    total_str = f"{total_dp:,}".replace(",", "\u202f")
-    period_label = PERIOD_LABEL.get(period, period)
+    total_str = format_number(total_dp)
+    period_label = tr(*PERIOD_LABEL.get(period, (period, period)))
 
     # Фильтруем малые выборки и сортируем по avg placement (меньше = лучше)
     comps = [
@@ -167,8 +168,10 @@ def format_comps_message(data: dict, period: str) -> str:
 
     bgs_icon = '<tg-emoji emoji-id="5438566720119795596">🎮</tg-emoji>'
     lines = [
-        f"{bgs_icon} <b>Поля сражений — Лучшие стратегии</b>",
-        f"📅 {period_label} · {total_str} партий\n",
+        f"{bgs_icon} <b>"
+        + tr("Поля сражений — Лучшие стратегии", "Battlegrounds — Best comps")
+        + "</b>",
+        f"📅 {period_label} · {total_str} " + tr("партий", "games") + "\n",
         "──────────────────────",
     ]
 
@@ -179,7 +182,7 @@ def format_comps_message(data: dict, period: str) -> str:
         tribe_icon = _tribe_icon(tribe_key)
 
         avg = comp["averagePlacement"]
-        games = f'{comp["dataPoints"]:,}'.replace(",", "\u202f")
+        games = format_number(comp["dataPoints"])
         bar = _placement_bar(avg)
         top4 = _top4_pct(comp)
         top4_str = f"  🏆 <b>{top4:.0f}%</b> top‑4" if top4 is not None else ""
@@ -187,11 +190,15 @@ def format_comps_message(data: dict, period: str) -> str:
         rank = _MEDALS.get(i, f"<b>{i}.</b>")
         lines.append(f"{rank} {tribe_icon} <b>{display_name}</b>")
         lines.append(
-            f"   <code>{bar}</code> {_STAR_ICON} <b>{avg:.2f}</b> avg{top4_str}  <i>{games} игр</i>"
+            f"   <code>{bar}</code> {_STAR_ICON} <b>{avg:.2f}</b> avg{top4_str}  <i>{games} "
+            + tr("игр", "games")
+            + "</i>"
         )
 
     lines += [
         "──────────────────────",
-        "<i>Обновляется раз в час · источник: firestoneapp.com</i>",
+        "<i>"
+        + tr("Обновляется раз в час · источник: ", "Updated hourly · source: ")
+        + "firestoneapp.com</i>",
     ]
     return "\n".join(lines)

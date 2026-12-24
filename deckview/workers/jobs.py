@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import html
 import os
 import time
 import traceback
@@ -27,9 +26,9 @@ from deckview.keyboards.deck_actions import build_deck_action_keyboard
 from deckview.config import (
     TELEGRAM_API_BASE_URL,
     TOKEN,
-    build_deck_caption,
     normalize_deck_class_name,
 )
+from deckview.i18n import DEFAULT_LANGUAGE, normalize_language, use_language
 from deckview.integrations.hsguru_archetype import get_cached_archetype, recognize_archetype
 from deckview.integrations.hsguru_fetch import get_new_decks, mark_deck_published
 from image_creator import create_picture
@@ -43,12 +42,14 @@ from image_creator.personalization import (
 )
 from image_creator.text_size import normalize_title_size
 from deckview.infrastructure.perf_telemetry import emit_render_timing
+from deckview.services.deck_caption import build_deck_caption, caption_with_archetype
 from deckview.services.deck_errors import (
-    RENDER_FAILED,
-    RENDER_TIMED_OUT,
-    UNREADABLE_DECK_CODE,
     friendly_deck_error,
+    render_failed,
+    render_timed_out,
+    unreadable_deck_code,
 )
+from deckview.services.image_theme import job_payload, theme_for_user
 from deckview.bot.publishing import publish_deck
 from deckview.infrastructure.render_cache import (
     acquire_render_lock,
@@ -68,7 +69,7 @@ from deckview.repositories.web import (
     add_generated_with_cards,
     add_publish_log,
     ensure_bot_user,
-    get_user_image_settings,
+    DEFAULT_IMAGE_STYLE,
     init_db as init_web_db,
 )
 
@@ -93,19 +94,6 @@ def _build_bot() -> Bot:
         )
         return Bot(token=TOKEN, session=session, default=default)
     return Bot(token=TOKEN, default=default)
-
-
-def _caption_with_archetype(caption: str, archetype_info: dict | None) -> str:
-    if not isinstance(archetype_info, dict) or not archetype_info.get("success"):
-        return caption
-    archetype_name = str(archetype_info.get("archetype") or "").strip()
-    if not archetype_name:
-        return caption
-    raw = str(archetype_info.get("archetype_raw") or "").strip()
-    suffix = ""
-    if raw and raw.lower() != archetype_name.lower():
-        suffix = f" <i>({html.escape(raw)})</i>"
-    return f"<b>Архетип:</b> {html.escape(archetype_name)}{suffix}\n{caption}"
 
 
 def _message_kwargs(message_thread_id: int | None) -> dict[str, Any]:
@@ -235,62 +223,16 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
     user_id = user.get("id")
     payload_revision = int(payload.get("theme_revision") or 0)
     if user_id and str(payload.get("chat_type") or "") == "private":
-        current_settings = get_user_image_settings(int(user_id))
-        current_revision = int(
-            current_settings.get("personalization_revision") or 0
-        )
-        if current_revision != payload_revision:
-            current_style = str(
-                current_settings.get("style") or "classic"
-            ).strip().lower()
-            current_background = None
-            if current_style == "custom":
-                kind = current_settings.get("background_kind")
-                value = current_settings.get("background_value")
-                if kind and value:
-                    current_background = {
-                        "kind": kind,
-                        "value": value,
-                        "blur": (
-                            current_settings.get("blur", 0)
-                            if kind == "image"
-                            else 0
-                        ),
-                    }
-                else:
-                    current_style = "classic"
-            payload["image_style"] = current_style
-            payload["image_background"] = current_background
-            payload["image_font"] = current_settings.get("font") or "auto"
-            payload["image_text_size"] = (
-                current_settings.get("text_size") or "normal"
-            )
-            payload["image_dust_display"] = (
-                current_settings.get("dust_display") or "normal"
-            )
-            payload["image_class_art"] = {
-                "mode": current_settings.get("class_art_mode") or "class",
-                "path": current_settings.get("custom_logo_path"),
-            }
-            payload["image_layout"] = {
-                "normal": 0,
-                "extended": 0,
-                "highlander": 0,
-            }
-            payload["image_mana_curve"] = {
-                "mode": current_settings.get("mana_curve_mode") or "chart",
-                "path": current_settings.get("mana_curve_image_path"),
-            }
-            payload["cache_style"] = (
-                f"{current_style}:prefs:{current_revision}:layout:auto-v7"
-            )
-            payload["theme_revision"] = current_revision
+        # The user may have changed the design while the job was queued.
+        current_theme = theme_for_user(int(user_id))
+        if current_theme["personalization_revision"] != payload_revision:
+            payload.update(job_payload(current_theme))
 
     deck_code = str(payload.get("deck_code") or "").strip()
     deck_name = str(payload.get("deck_name") or "").strip() or None
-    image_style = str(payload.get("image_style") or "classic").strip().lower()
+    image_style = str(payload.get("image_style") or DEFAULT_IMAGE_STYLE).strip().lower()
     if image_style not in {"classic", "parchment", "custom"}:
-        image_style = "classic"
+        image_style = DEFAULT_IMAGE_STYLE
     image_background = payload.get("image_background")
     if not isinstance(image_background, dict):
         image_background = None
@@ -343,7 +285,12 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
         render_kwargs["image_layout"] = image_layout
     if image_mana_curve["mode"] != "chart" or image_mana_curve.get("path"):
         render_kwargs["image_mana_curve"] = image_mana_curve
+    card_language = normalize_language(payload.get("card_language"))
+    if card_language != DEFAULT_LANGUAGE:
+        render_kwargs["card_language"] = card_language
     cache_kwargs = {"image_style": cache_style} if cache_style != "classic" else {}
+    if card_language != DEFAULT_LANGUAGE:
+        cache_kwargs["card_language"] = card_language
     if image_resolution != "standard":
         cache_kwargs["image_resolution"] = image_resolution
     chat_id = payload["chat_id"]
@@ -393,7 +340,7 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
                 deck_code,
                 deck_name,
                 cache_style,
-                **({"image_resolution": image_resolution} if image_resolution != "standard" else {}),
+                **{key: value for key, value in cache_kwargs.items() if key != "image_style"},
             )
             timings["render_lock_ms"] = round(
                 (time.perf_counter_ns() - lock_started) / 1_000_000,
@@ -456,7 +403,7 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
 
         if cache_entry is None and not image:
             result_status = "empty"
-            await _send_or_edit_error(bot, payload, UNREADABLE_DECK_CODE)
+            await _send_or_edit_error(bot, payload, unreadable_deck_code())
             add_bot_event(
                 "error",
                 payload.get("chat_type") or "",
@@ -539,7 +486,7 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
             (time.perf_counter_ns() - archetype_started) / 1_000_000,
             3,
         )
-        caption = _caption_with_archetype(
+        caption = caption_with_archetype(
             build_deck_caption(deck_class, deck_mode, cost),
             archetype_info,
         )
@@ -634,7 +581,7 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         print(f"[Deckview worker] Unhandled render error: {exc}\n{traceback.format_exc()}")
         try:
-            await _send_or_edit_error(bot, payload, RENDER_FAILED)
+            await _send_or_edit_error(bot, payload, render_failed())
         except Exception:
             pass
         return {"ok": False, "error": str(exc)}
@@ -660,13 +607,14 @@ async def _render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def render_deck_message_job(payload: dict[str, Any]) -> dict[str, Any]:
-    return asyncio.run(_render_deck_message_job(payload))
+    with use_language(payload.get("language")):
+        return asyncio.run(_render_deck_message_job(payload))
 
 
 async def _replace_status_after_failure(payload: dict[str, Any]) -> None:
     bot = _build_bot()
     try:
-        await _send_or_edit_error(bot, payload, RENDER_TIMED_OUT)
+        await _send_or_edit_error(bot, payload, render_timed_out())
     finally:
         await bot.session.close()
 
@@ -681,7 +629,8 @@ def render_deck_message_failed(job: Any, connection: Any, *exc_info: Any) -> Non
     if not isinstance(payload, dict) or not payload.get("chat_id"):
         return
     try:
-        asyncio.run(_replace_status_after_failure(payload))
+        with use_language(payload.get("language")):
+            asyncio.run(_replace_status_after_failure(payload))
     except Exception as exc:
         print(f"[Deckview worker] Failed to report aborted render {job.id}: {exc}")
 
@@ -703,9 +652,13 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
         image_resolution = normalize_image_resolution(payload.get("image_resolution"))
     except ValueError:
         return {"success": False, "error_code": "INVALID_IMAGE_RESOLUTION"}
-    resolution_kwargs = (
-        {"image_resolution": image_resolution} if image_resolution != "standard" else {}
-    )
+    card_language = normalize_language(payload.get("card_language"))
+    variant_kwargs = {}
+    if image_resolution != "standard":
+        variant_kwargs["image_resolution"] = image_resolution
+    if card_language != DEFAULT_LANGUAGE:
+        variant_kwargs["card_language"] = card_language
+    variant = {"image_resolution": image_resolution, "card_language": card_language}
 
     timings: dict[str, Any] = {"cache_status": "miss"}
     queued_at_ns = int(payload.get("_queued_at_ns") or 0)
@@ -724,12 +677,12 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
             deck_name,
             scope="api",
             image_style=image_style,
-            **resolution_kwargs,
+            **variant_kwargs,
         )
         if cached is not None:
             timings["cache_status"] = "worker_cache_hit"
             result_status = "ok"
-            return {"success": True, "cached": True, **cached, "image_resolution": image_resolution}
+            return {"success": True, "cached": True, **cached, **variant}
 
         lock_started = time.perf_counter_ns()
         render_lock = await asyncio.to_thread(
@@ -737,7 +690,7 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
             deck_code,
             deck_name,
             image_style,
-            **resolution_kwargs,
+            **variant_kwargs,
         )
         timings["render_lock_ms"] = round(
             (time.perf_counter_ns() - lock_started) / 1_000_000,
@@ -749,19 +702,19 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
                 deck_name,
                 scope="api",
                 image_style=image_style,
-                **resolution_kwargs,
+                **variant_kwargs,
             )
             if cached is not None:
                 timings["cache_status"] = "singleflight_cache_hit"
                 result_status = "ok"
-                return {"success": True, "cached": True, **cached, "image_resolution": image_resolution}
+                return {"success": True, "cached": True, **cached, **variant}
 
         image, cost, deck_class, deck_mode, card_dbf_ids = await create_picture(
             deck_code,
             deck_name=deck_name,
             timings=timings,
             image_style=image_style,
-            **resolution_kwargs,
+            **variant_kwargs,
         )
         if image is None:
             result_status = "empty"
@@ -795,7 +748,7 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
             deck_mode=deck_mode,
             card_dbf_ids=card_dbf_ids,
             image_style=image_style,
-            **resolution_kwargs,
+            **variant_kwargs,
             generate_preview=True,
         )
         if stored and stored.get("preview_prepare_ms") is not None:
@@ -824,7 +777,7 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
             user_id=None,
         )
         result_status = "ok"
-        return {"success": True, "cached": False, **entry, "image_resolution": image_resolution}
+        return {"success": True, "cached": False, **entry, **variant}
     except Exception as exc:
         timings["error_type"] = type(exc).__name__
         return {

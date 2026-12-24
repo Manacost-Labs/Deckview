@@ -1,24 +1,22 @@
 """
-Локальная SQLite-база карт (импорт из cards_ru.sql).
-Используется для точного определения редкости и collectible-статуса карт по dbfId.
+Цена карты в пыли по dbfId.
+
+Основной источник — каталог цен из публичного API карт Манакоста
+(``db.dust_catalog``). Локальная SQLite-база (импорт из cards_ru.sql) устаревает
+и остаётся резервом, пока каталог не загружен.
 """
 import os
 import sqlite3
 import threading
 
+from db.constants import CRAFT_COST_BY_RARITY
+from db.dust_catalog import get_dust_price
+
 _DB_PATH = os.path.join(os.path.dirname(__file__), "cards_local.db")
 
-# Стоимость крафта по редкости (строка → пыль)
-RARITY_COST = {
-    "free":       0,
-    "common":     40,
-    "rare":       100,
-    "epic":       400,
-    "legendary":  1600,
-}
-
-# Наборы, карты из которых бесплатны для всех игроков
-FREE_SETS = {"core", "path_of_arthas", "emerald_dream", "the_lost_city"}
+# Наборы, карты из которых бесплатны для всех игроков. Обычные дополнения и
+# «Путь Артаса» сюда не входят: их карты создаются за пыль по редкости.
+FREE_SETS = {"core"}
 
 _local = threading.local()
 
@@ -55,8 +53,12 @@ def get_card_by_dbf(dbf_id: int) -> dict | None:
 def get_card_cost(dbf_id: int) -> int | None:
     """
     Возвращает стоимость крафта карты в пыли по dbfId.
-    None если карта не найдена в базе.
+    None если цена неизвестна ни каталогу, ни локальной базе.
     """
+    catalog_price = get_dust_price(dbf_id)
+    if catalog_price is not None:
+        return catalog_price
+
     card = get_card_by_dbf(dbf_id)
     if card is None:
         return None
@@ -71,4 +73,4 @@ def get_card_cost(dbf_id: int) -> int | None:
         return 0
 
     rarity_norm = (card["rarity"] or "").strip().lower()
-    return RARITY_COST.get(rarity_norm, 0)
+    return CRAFT_COST_BY_RARITY.get(rarity_norm)

@@ -13,7 +13,7 @@ experiment and is **disabled by default**. Production continues to use Pillow.
   `DECKVIEW_RUST_THREADS`; the default is at most four threads per worker.
 
 The extension uses schema `2` and renderer contract
-`deckview-native/0.3.0`. It accepts the same style groups used by the bot:
+`deckview-native/0.4.0`. It accepts the same style groups used by the bot:
 classic/parchment/custom backgrounds, image blur, title font and size, dust
 visibility/scale, class art or a logo, chart/hidden/image lower area, runes,
 sideboards, and the managed layout selected by Python.

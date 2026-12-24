@@ -7,6 +7,8 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw
 
+from deckview.i18n import DEFAULT_LANGUAGE, tr, use_language
+
 from .card_showcase import CANVAS_SIZE, parchment_background, wood_frame_overlay
 from .font_catalog import FONT_OPTIONS, load_title_font, normalize_font_key
 
@@ -21,7 +23,14 @@ def _fit_font(font_key: str, text: str, maximum_width: int, start_size: int):
 
 
 @lru_cache(maxsize=16)
-def build_font_preview(active_font: str | None = None) -> bytes:
+def build_font_preview(
+    active_font: str | None = None, language: str = DEFAULT_LANGUAGE
+) -> bytes:
+    with use_language(language):
+        return _draw_font_preview(active_font)
+
+
+def _draw_font_preview(active_font: str | None) -> bytes:
     active = normalize_font_key(active_font)
     size = (900, 1660)
     image = parchment_background(size)
@@ -29,7 +38,7 @@ def build_font_preview(active_font: str | None = None) -> bytes:
     heading = load_title_font("montserrat", 50)
     draw.multiline_text(
         (size[0] // 2, 82),
-        "ШРИФТЫ ДЛЯ ЗАГОЛОВКА",
+        tr("ШРИФТЫ ДЛЯ ЗАГОЛОВКА", "FONTS FOR THE TITLE"),
         font=heading,
         fill=(45, 35, 28),
         anchor="mm",
@@ -45,7 +54,7 @@ def build_font_preview(active_font: str | None = None) -> bytes:
     cell_w = (size[0] - margin_x * 2 - column_gap) // 2
     rows = (len(FONT_OPTIONS) + 1) // 2
     cell_h = (bottom - top) // rows
-    sample = "ЛЕГЕНДА"
+    sample = tr("ЛЕГЕНДА", "LEGEND")
 
     draw.line(
         (size[0] // 2, top, size[0] // 2, bottom),
@@ -98,7 +107,7 @@ def build_font_preview(active_font: str | None = None) -> bytes:
             stroke_fill=(239, 214, 161),
         )
         label_font = load_title_font("montserrat", 19)
-        label = f"{'АКТИВЕН · ' if is_active else ''}{option['label']}"
+        label = f"{tr('ВЫБРАН · ', 'SELECTED · ') if is_active else ''}{option['label']}"
         draw.text(
             (center_x, y0 + 146),
             label,

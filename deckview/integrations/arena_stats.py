@@ -46,6 +46,8 @@ try:
 except Exception:
     fetch_data_api_dataset = None
 
+from deckview.i18n import class_name, format_number, tr
+
 # ─── Константы ────────────────────────────────────────────────────────────────
 
 CACHE_TTL = 3600  # 1 час
@@ -60,11 +62,11 @@ _ZTH_API_URL = (
     "https://static.zerotoheroes.com/api/arena/stats/classes/arena/{period}/overview.gz.json"
 )
 
-PERIOD_LABEL: dict[str, str] = {
-    "last-patch":   "Патч",
-    "past-7":       "7 дней",
-    "past-20":      "20 дней",
-    "hsreplay":     "Актуально",
+PERIOD_LABEL: dict[str, tuple[str, str]] = {
+    "last-patch":   ("Патч", "Patch"),
+    "past-7":       ("7 дней", "7 days"),
+    "past-20":      ("20 дней", "20 days"),
+    "hsreplay":     ("Актуально", "Current"),
 }
 
 # Hearthstone CardClass enum → русское название
@@ -493,10 +495,10 @@ def format_arena_message(data: dict, period: str) -> str:
     stats = sorted(stats_raw, key=get_wr, reverse=True)
 
     total_count = sum(s.get("totalGames", 0) for s in stats)
-    total_str   = f"{total_count:,}".replace(",", "\u202f")
+    total_str   = format_number(total_count)
 
     used_period  = data.get("_period", period)
-    period_label = PERIOD_LABEL.get(used_period, used_period)
+    period_label = tr(*PERIOD_LABEL.get(used_period, (used_period, used_period)))
 
     if source == "manacost_public_api":
         source_label = (
@@ -504,17 +506,19 @@ def format_arena_message(data: dict, period: str) -> str:
             if data.get("_seven_plus_source") == "hsreplay"
             else "arena.hs-manacost.ru"
         )
-        count_label = "ранов"
+        count_label = tr("ранов", "runs")
     elif source in ("hsreplay", "hs_data_api"):
         source_label = "hsreplay.net"
-        count_label  = "ранов"
+        count_label  = tr("ранов", "runs")
     else:
         source_label = "firestoneapp.com"
-        count_label  = "партий"
+        count_label  = tr("партий", "games")
 
     arena_icon = '<tg-emoji emoji-id="5327887994177225636">🏟️</tg-emoji>'
     lines = [
-        f"{arena_icon} <b>Арена — Винрейт классов</b>",
+        f"{arena_icon} <b>"
+        + tr("Арена — Винрейт классов", "Arena — Class win rates")
+        + "</b>",
         f"📅 {period_label} · {total_str} {count_label}\n",
         "──────────────────────",
     ]
@@ -531,7 +535,7 @@ def format_arena_message(data: dict, period: str) -> str:
         cls_icon = f'<tg-emoji emoji-id="{emoji_id}">🛡️</tg-emoji>' if emoji_id else "🃏"
 
         wr    = get_wr(s)
-        count = f'{s.get("totalGames", 0):,}'.replace(",", "\u202f")
+        count = format_number(s.get("totalGames", 0))
 
         rank = _MEDALS.get(i, f"{i:2}.")
         bar  = _bar(wr)
@@ -545,13 +549,22 @@ def format_arena_message(data: dict, period: str) -> str:
         ):
             extra = f"  🏆 <b>7+:</b> {seven_plus:.1f}%"
 
-        lines.append(f"{rank} {cls_icon} <b>{cls_ru}</b>")
+        lines.append(f"{rank} {cls_icon} <b>{class_name(cls_ru)}</b>")
         lines.append(f"   <code>{bar}</code> <b>{wr:.1f}%</b>  <i>{count} {count_label}</i>{extra}")
 
     lines.append("──────────────────────")
     if any(isinstance(s.get("_pct_7plus"), (int, float)) for s in stats):
-        lines.append("🏆 <b>7+</b> — доля ранов с 7 и более победами")
-    lines.append(f"<i>Обновляется раз в час · источник: {source_label}</i>")
+        lines.append(
+            tr(
+                "🏆 <b>7+</b> — доля ранов с 7 и более победами",
+                "🏆 <b>7+</b> — share of runs with 7 or more wins",
+            )
+        )
+    lines.append(
+        "<i>"
+        + tr("Обновляется раз в час · источник: ", "Updated hourly · source: ")
+        + f"{source_label}</i>"
+    )
     return "\n".join(lines)
 
 

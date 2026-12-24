@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from deckview.bot import application as main
 from deckview.integrations import manacost_api
+from deckview.services.card_text import card_caption
 
 
 DECK_CODE = "AAECAR8EmacHmqcHm6cHxbEHDamfBKqfBK+SB4WVB86bB5inB7nAB7vAB97EB6zYB9faB9PbB9fbBwAA"
@@ -184,7 +185,7 @@ class ManacostApiTests(unittest.TestCase):
             "rarity": "LEGENDARY",
             "mechanics": ["BATTLECRY", "TRIGGER_VISUAL"],
         }
-        caption = main._card_caption(card, likes=2, dislikes=1)
+        caption = card_caption(card)
         self.assertNotIn("маны", caption)
         self.assertNotIn("⚔️", caption)
         self.assertNotIn("❤️", caption)
