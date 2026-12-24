@@ -34,6 +34,7 @@ from deckview.integrations.hsguru_fetch import (
 )
 from deckview.i18n import DEFAULT_LANGUAGE, class_name, mode_name, normalize_language
 from image_creator import create_picture
+from image_creator.deck_retriever import is_deck_code
 from image_creator.jpeg_output import write_rendered_jpeg
 from image_creator.output_resolution import normalize_image_resolution
 from deckview.infrastructure.perf_telemetry import emit_render_timing
@@ -863,6 +864,17 @@ def deckview_api_render():
         )
     except Exception as e:
         timings.setdefault("error_type", type(e).__name__)
+        if not is_deck_code(deck_code):
+            result_status = "invalid"
+            return _api_json_response(
+                {
+                    "success": False,
+                    "error": "deck_code is not a complete Hearthstone deck code.",
+                    "error_code": "INVALID_DECK_CODE",
+                },
+                started_ns=handler_started,
+                status=400,
+            )
         return _api_json_response(
             {
                 "success": False,

@@ -259,11 +259,19 @@ class ChoiceTests(SettingsTestCase):
             await self.person.send(name)
         self.assertEqual(self.passed_on, ["gradients", "background", "save"])
 
-    async def test_a_double_tap_on_an_old_button_is_quiet(self):
-        with self.assertNoLogs("aiogram", "ERROR"):
+    async def test_a_double_tap_on_an_old_button_opens_one_screen(self):
+        answer = types.CallbackQuery.answer
+
+        async def slow(callback, *args, **options):
+            await asyncio.sleep(0.02)
+            return await answer(callback, *args, **options)
+
+        before = len(self.telegram.sent(methods.SendMessage))
+        with patch.object(types.CallbackQuery, "answer", slow):
             await asyncio.gather(
                 *(self.person.tap_data("settings_home") for _ in range(3))
             )
+        self.assertEqual(len(self.telegram.sent(methods.SendMessage)), before + 1)
         self.assertIn("Настройки", self.person.text)
 
     async def test_a_broken_preview_does_not_block_the_settings(self):
@@ -520,6 +528,26 @@ class GroupSettingsTests(SettingsTestCase):
         shown = [button.text for button in self.person.buttons]
         self.assertIn("🚫 Арена", shown)
         self.assertIn("🚫 Мета", shown)
+
+    async def test_a_late_change_ends_the_waiting_for_a_file(self):
+        self.connect_group()
+        await self.person.send("/settings")
+        pick = kb.SettingsCallback(action="pick", name="dust", chat=GROUP_ID, value="hidden")
+        release = asyncio.Event()
+
+        async def held(*_):
+            return await release.wait()
+
+        with patch.object(settings_handlers, "can_manage_chat", held):
+            late = asyncio.create_task(self.person.tap_data(pick.pack()))
+            await asyncio.sleep(0.05)
+        upload = kb.SettingsCallback(action="upload", name="background")
+        await self.person.tap_data(upload.pack())
+        release.set()
+        await late
+        self.assertIn("✅ Скрыта", [button.text for button in self.person.buttons])
+        await self.person.send("просто текст")
+        self.assertEqual(self.passed_on, ["просто текст"])
 
     async def test_someone_who_lost_the_rights_cannot_change_the_group(self):
         self.connect_group()

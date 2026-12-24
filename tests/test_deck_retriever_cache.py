@@ -1,3 +1,4 @@
+import base64
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -167,6 +168,22 @@ class DeckRetrieverCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(quantity for _, quantity in cards), 40)
         self.assertEqual(len(cards), 24)
         self.assertEqual(sideboard, [])
+
+    async def test_a_code_cannot_ask_for_more_cards_than_a_deck_holds(self):
+        def code(copies, sideboard=0):
+            # Standard, one hero, one card and one sideboard card, each with the
+            # given number of copies.
+            deck = [0, 1, 2, 1, 7, 0, 0, 1, 11, copies, 1, 0, 0, 1, 12, sideboard, 11]
+            return base64.b64encode(bytes(deck)).decode()
+
+        cards, *_rest, sideboard = deck_retriever._decode_deckstring(code(60, 40))
+        self.assertEqual((cards, sideboard), ([(11, 60)], [(12, 40, 11)]))
+        with patch.object(deck_retriever, "get_blizzard_api") as blizzard:
+            for refused in (code(101), code(60, 41), "A" * 2_001):
+                self.assertFalse(deck_retriever.is_deck_code(refused))
+                with self.assertRaises(deck_retriever.DeckTooLarge):
+                    await deck_retriever.retrieve_deck(refused)
+        blizzard.assert_not_called()
 
     def test_rotated_card_overrides_stale_standard_deckstring_header(self):
         code = (

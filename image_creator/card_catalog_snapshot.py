@@ -17,6 +17,7 @@ import requests
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCHEMA_VERSION = 1
+_CARD_PART = re.compile(r"(.+?)t\d*")
 _snapshot_lock = threading.RLock()
 _snapshot_signature: tuple[Any, ...] | None = None
 _snapshot_cards: dict[int, dict[str, Any]] = {}
@@ -62,6 +63,25 @@ def _file_signature(path: Path) -> tuple[Any, ...]:
     )
 
 
+def _parts_of_standard_cards(
+    cards: dict[int, dict[str, Any]], standard_ids: set[int]
+) -> set[int]:
+    """Cards that come with a Standard card, such as the rest of a Fabled trio.
+
+    A deck code lists them, but the Standard catalogue holds only the main card:
+    ``TIME_020t1`` belongs to ``TIME_020``.
+    """
+    main_cards = {
+        str(cards[dbf_id].get("card_id")) for dbf_id in standard_ids if dbf_id in cards
+    }
+    parts = set()
+    for dbf_id, card in cards.items():
+        match = _CARD_PART.fullmatch(str(card.get("card_id") or ""))
+        if match and match[1] in main_cards:
+            parts.add(dbf_id)
+    return parts
+
+
 def _load_snapshot() -> dict[int, dict[str, Any]]:
     global _snapshot_signature
     global _snapshot_cards
@@ -98,6 +118,7 @@ def _load_snapshot() -> dict[int, dict[str, Any]]:
                 for dbf_id in raw_standard_ids
                 if str(dbf_id).strip().isdigit() and int(dbf_id) > 0
             }
+            loaded_standard_ids |= _parts_of_standard_cards(loaded, loaded_standard_ids)
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             print(
                 "[Deckview card snapshot] load fallback: "

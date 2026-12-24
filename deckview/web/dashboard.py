@@ -34,7 +34,9 @@ from deckview.repositories.web import (
 
 bp = Blueprint("dashboard", __name__, url_prefix="/dashboard")
 
-# ── Public admin panel (no auth) at /admin ─────────────────────────────────
+# ── Admin panel at /admin ─────────────────────────────────────────────────
+# It has no login and can edit archetypes, so nginx must never publish it.
+# Open it through an SSH tunnel to 127.0.0.1:5000 (deploy/README.md).
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
 

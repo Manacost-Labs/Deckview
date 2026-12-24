@@ -74,7 +74,7 @@ class DeployTests(unittest.TestCase):
             ".venv/bin/python": '[ "$2" = pip ] || exit 99',
             ".venv/bin/maturin": """
                 if [ "$FAULT" = replace ]; then
-                    marker="$DECKVIEW_COLAB_RESULTS/$1/result.json"
+                    marker="$DECKVIEW_CHECK_RESULTS/$1/result.json"
                     cp "$marker" "$marker.new" && mv "$marker.new" "$marker"
                 fi
             """.replace("$1", SHA),
@@ -88,7 +88,7 @@ class DeployTests(unittest.TestCase):
             ["bash", str(self.script), SHA], capture_output=True, text=True, timeout=10,
             env=dict(HOME=str(self.root), PATH=f"{self.root}:/usr/bin:/bin", FAULT=fault,
                      DECKVIEW_DEPLOY_BASE=str(self.root),
-                     DECKVIEW_COLAB_RESULTS=str(self.evidence.parent)),
+                     DECKVIEW_CHECK_RESULTS=str(self.evidence.parent)),
         )
 
     def assert_rejected(self):

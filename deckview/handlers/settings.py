@@ -312,8 +312,10 @@ async def _handle_button(
     else:
         raise KeyError(action)
     # The change is saved, so its screen is the current one, even if a rights
-    # check held this tap back while a later one was already shown.
+    # check held this tap back while a later one was already shown. An answer
+    # that the later screen asked for is no longer expected.
     tap = _taps.begin(scope.user_id)
+    await state.clear()
 
     if name == "language" and not scope.is_chat:
         with use_language(data.value):

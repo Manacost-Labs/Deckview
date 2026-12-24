@@ -66,6 +66,54 @@ class CardCatalogSnapshotTests(unittest.TestCase):
         self.assertEqual(result["source_total"], 3)
         self.assertEqual(session.cursors, [(None, 2.5), ("page-2", 2.5)])
 
+    def test_parts_of_a_standard_card_are_standard_too(self):
+        from image_creator import card_catalog_snapshot, deck_retriever
+
+        # The codes list Broxigar's and Garona's Fabled trios in full, while the
+        # Standard catalogue holds only the legends themselves.
+        broxigar = (
+            "AAECAea5AwjNngaDige1lwfzmweKqgeSqgeTqgf4/AcLzp4G054G3v8Gtpc"
+            "H4rEHkrIHkr8H5eQHk+gHpvgHqf0HAAA="
+        )
+        entries, _heroes, deck_format, _sideboard = deck_retriever._decode_deckstring(
+            broxigar
+        )
+        ids = [dbf_id for dbf_id, _copies in entries]
+        main, first, second, *rest = ids
+        cards = {str(dbf_id): {"card_id": f"SET_{dbf_id}"} for dbf_id in rest}
+        cards |= {
+            str(main): {"card_id": "TIME_020"},
+            str(first): {"card_id": "TIME_020t1"},
+            str(second): {"card_id": "TIME_020t2"},
+            "7": {"card_id": "OLD_001"},
+            "8": {"card_id": "OLD_001t"},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "cards-current.json"
+            snapshot.write_text(
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "revision": "trio",
+                        "standard_dbf_ids": [main, *rest],
+                        "cards": cards,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "DECKVIEW_CARD_SNAPSHOT": "1",
+                    "DECKVIEW_CARD_SNAPSHOT_PATH": str(snapshot),
+                },
+            ):
+                card_catalog_snapshot._reset_snapshot_cache()
+                self.addCleanup(card_catalog_snapshot._reset_snapshot_cache)
+                resolve = deck_retriever._resolve_deck_format
+                self.assertEqual(resolve(deck_format, ids), "standard")
+                self.assertEqual(resolve(deck_format, [*ids, 8]), "wild")
+
     def test_bulk_lookup_loads_selected_cards_and_hot_reloads(self):
         from image_creator import card_catalog_snapshot
 

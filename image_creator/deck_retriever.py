@@ -46,7 +46,17 @@ _DECK_DISK_CACHE_PATH = Path(
 )
 _deck_cache_lock = threading.RLock()
 _deck_cache = OrderedDict()
-_DECK_CACHE_PAYLOAD_VERSION = 4
+_DECK_CACHE_PAYLOAD_VERSION = 5
+_MAX_DECK_CARDS = 100  # A 40-card deck with full sideboards has about fifty.
+_MAX_DECK_CODE_LENGTH = 2_000  # The codes of such decks are about 250 long.
+
+
+class DeckTooLarge(ValueError):
+    """A code that asks for more than any deck holds; no source may expand it."""
+
+    def __init__(self) -> None:
+        super().__init__("Unsupported string format or version: too many cards")
+
 
 _FORMAT_NAMES = {
     1: "wild",
@@ -165,6 +175,8 @@ def _read_varint(data: bytes, offset: int) -> tuple[int, int]:
 def _decode_deckstring(deck_code: str):
     """Decode cards, hero and sideboards locally without an HTTP request."""
     clean = str(deck_code or "").strip()
+    if len(clean) > _MAX_DECK_CODE_LENGTH:
+        raise DeckTooLarge
     clean += "=" * (-len(clean) % 4)
     raw = base64.b64decode(clean, validate=True)
     if not raw or raw[0] != 0:
@@ -213,7 +225,20 @@ def _decode_deckstring(deck_code: str):
             copies, offset = _read_varint(raw, offset)
             owner, offset = _read_varint(raw, offset)
             sideboards.append((dbf_id, copies, owner))
+    # The number of copies is free text of the sender, and every copy becomes a
+    # card in memory.
+    if sum(entry[1] for entry in cards + sideboards) > _MAX_DECK_CARDS:
+        raise DeckTooLarge
     return cards, heroes, deck_format, sideboards
+
+
+def is_deck_code(deck_code: str) -> bool:
+    """Whether the text is a complete deck code, known cards or not."""
+    try:
+        _decode_deckstring(deck_code)
+    except ValueError:
+        return False
+    return True
 
 
 def _expanded_cards(entries, *, sideboard=False):
@@ -502,6 +527,8 @@ async def retrieve_deck(deck_code):
 
     try:
         local_result = await asyncio.to_thread(_build_local_deck, deck_code)
+    except DeckTooLarge:
+        raise
     except Exception as exc:
         print(f"[Deckview deck] local decode fallback: {type(exc).__name__}")
         local_result = None

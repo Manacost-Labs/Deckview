@@ -32,7 +32,7 @@ except Exception:  # pragma: no cover - cache remains fail-open without Redis.
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # Bump when the drawing code changes what a finished image looks like. The
 # environment can pin the versions below, but never this one.
-_KEY_VERSION = 4
+_KEY_VERSION = 5
 _redis_lock = threading.Lock()
 _redis_client = None
 _hot_cache_lock = threading.RLock()

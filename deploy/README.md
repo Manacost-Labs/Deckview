@@ -1,31 +1,7 @@
-# Деплой на blizzcore.ru
+# Развёртывание на сервере
 
-## 0. Подключение домена (по шагам)
-
-1. **DNS**
-   У регистратора домена blizzcore.ru создайте **A-запись**: имя `@` (и при желании `www`) → **IP вашего сервера** (VPS, где крутится Deckview). Подождите 5–30 минут.
-
-2. **Проверка, что веб-приложение запущено**
-   На сервере:
-   ```bash
-   sudo systemctl status deckview-web
-   ```
-   Если сервиса нет — создайте его (раздел 3 ниже) и запустите. Должен слушать порт 5000.
-
-3. **Nginx**
-   Установите конфиг для blizzcore.ru (раздел 2 ниже), проверьте и перезагрузите nginx. После этого в браузере откройте:
-   - `http://blizzcore.ru/` — главная (генератор колод),
-   - `http://blizzcore.ru/dashboard` — дашборд бота.
-
-4. **Если видите "Not Found"**
-   - Убедитесь, что запрос идёт на тот же сервер, где настроен Nginx и запущен `deckview-web`.
-   - Проверьте: `curl -I http://127.0.0.1:5000/` на сервере — должен быть ответ 200.
-   - Откройте именно `/` или `/dashboard`, не другой путь.
-
-5. **SSL (HTTPS)**
-   Когда по `http://blizzcore.ru` открывается сайт: `sudo certbot --nginx -d blizzcore.ru -d www.blizzcore.ru`.
-
----
+Публичный адрес API — `https://api.decks.hs-manacost.ru`. Прежний `blizzcore.ru`
+выведен из эксплуатации.
 
 ## 1. Запуск приложения (Gunicorn)
 
@@ -44,22 +20,33 @@ cd /home/ubuntu/Deckview
 
 Рекомендуется запускать через systemd (см. ниже).
 
-## 2. Подключение домена (Nginx)
+## 2. Адрес и nginx
 
-1. Скопировать конфиг и включить сайт:
-   ```bash
-   sudo cp /home/ubuntu/Deckview/deploy/nginx-blizzcore.conf /etc/nginx/sites-available/blizzcore.ru
-   sudo ln -sf /etc/nginx/sites-available/blizzcore.ru /etc/nginx/sites-enabled/
-   ```
-2. Проверить конфиг и перезагрузить Nginx:
-   ```bash
-   sudo nginx -t && sudo systemctl reload nginx
-   ```
-3. SSL (Let's Encrypt):
-   ```bash
-   sudo certbot --nginx -d blizzcore.ru -d www.blizzcore.ru
-   ```
-   После получения сертификата в конфиге раскомментировать блок `listen 443` и редирект с HTTP на HTTPS.
+Читатель → региональный узел (Новосибирск, в запасе Лондон) → nginx сервера
+приложения → `127.0.0.1:5000`. Напрямую на сервер адрес не направлен: из
+российских домашних сетей он не отвечает. Программы на самом сервере идут сразу
+в локальный nginx через строку `/etc/hosts`:
+`151.80.21.140 api.decks.hs-manacost.ru`.
+
+| Файл в репозитории | Куда установлен |
+|---|---|
+| `nginx/api-origin.conf` | сервер приложения, `/etc/nginx/conf.d/deckview-api.conf` |
+| `nginx/api-edge.conf` | оба узла, `/etc/nginx/conf.d/71-deckview-api.conf` |
+| `sync-api-cert-to-edges.sh` | сервер приложения, `/usr/local/sbin/sync-decks-api-cert-to-edges` |
+
+- **Правка конфигурации.** Скопируйте файл, затем `sudo nginx -t && sudo systemctl reload nginx`.
+- **Сертификат.** certbot получает его через DNS-01 и после продления сам
+  раскладывает по узлам тем же скриптом. Проверка: `sudo certbot renew --dry-run
+  --cert-name api.decks.hs-manacost.ru`.
+- **Узел недоступен.** Смените A-запись `api.decks.hs-manacost.ru` в Cloudflare
+  с `186.246.28.244` на `57.129.183.118`: второй узел настроен так же, TTL 60 секунд.
+- **Наружу открыт только API.** Панели `/admin` и `/dashboard` nginx не отдаёт, и
+  так должно оставаться: у `/admin` нет входа по паролю. Чтобы открыть её:
+
+  ```bash
+  ssh -L 5000:127.0.0.1:5000 <сервер приложения>
+  # затем http://127.0.0.1:5000/admin
+  ```
 
 ## 3. Systemd
 
@@ -89,5 +76,3 @@ sudo systemctl restart deckview-bot deckview-web deckview-worker
 Перед перезапуском установите wheel `deckview_core` в используемое сервисами
 виртуальное окружение. Не задавайте `DECKVIEW_RUST_REQUIRED` в production: этот
 флаг предназначен только для CI, smoke-тестов и бенчмарков без fallback.
-
-В конфиге Nginx должен быть `proxy_pass http://127.0.0.1:5000`.

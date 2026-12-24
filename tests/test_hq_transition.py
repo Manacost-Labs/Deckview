@@ -105,6 +105,23 @@ class TransitionTests(unittest.TestCase):
             image.width, image.height, image.is_animated = 512, 718, False
             self.assertEqual(hq.render_path("A").read_bytes(), data)
 
+    def test_a_pointer_replaced_meanwhile_does_not_vouch_for_the_old_picture(self):
+        digest = hashlib.sha256(b"old").digest()
+        old = self.folder / f"A.{digest.hex()}.webp"
+        old.write_bytes(b"old")
+        pointer = self.folder / "A.sha256"
+        pointer.write_bytes(digest)
+        os.utime(pointer, (0, 0))
+        read = hq._cached
+
+        def replaced_after_the_read(root, key):
+            path = read(root, key)
+            pointer.write_bytes(hashlib.sha256(b"new").digest())
+            return path
+
+        with patch.object(hq, "_cached", replaced_after_the_read):
+            self.assertEqual(hq._on_disk(self.folder, "A"), (old, False))
+
     def test_two_decks_share_bounded_workers_and_deadline(self):
         release = threading.Event()
 

@@ -67,7 +67,10 @@ systemctl is-active deckview-bot deckview-web deckview-worker
 что стиль выбран явно. Если во время отката человек выберет «Классику», после
 возврата на новый код у него снова будет стиль по умолчанию, пергамент.
 
-Пример Nginx-конфигурации находится в `deploy/nginx-blizzcore.conf`.
+## Адрес API
+
+Публичный адрес — `https://api.decks.hs-manacost.ru`. Устройство маршрута,
+конфигурации nginx и сертификат описаны в [`deploy/README.md`](../deploy/README.md).
 
 ## GitHub CI/CD
 
@@ -115,7 +118,15 @@ sudo systemctl enable --now deckview-card-snapshot.timer
 ```
 
 `deploy/github_deploy.sh` создаёт immutable checkout по полному SHA, подключает
-shared runtime-каталоги, ставит зависимости, прогоняет тесты и оба Reno render,
-после чего атомарно меняет symlink `current`. Если systemd restart или health
-check завершается ошибкой, symlink возвращается на предыдущий релиз и сервисы
-перезапускаются повторно.
+shared runtime-каталоги, ставит зависимости и атомарно меняет symlink `current`.
+Сами проверки он не запускает, а требует их результат для этого же SHA в
+`/home/debian/deckview-local-results/<SHA>/` (другой каталог задаёт
+`DECKVIEW_CHECK_RESULTS`): `result.json` и две колоды из `make reno` в PNG.
+
+```json
+{"sha": "<SHA>", "unittest": "passed", "reno": "passed",
+ "png_sha256": {"reno-30.png": "<sha256>", "reno-40.png": "<sha256>"}}
+```
+
+Если systemd restart или health check завершается ошибкой, symlink возвращается
+на предыдущий релиз и сервисы перезапускаются повторно.

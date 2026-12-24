@@ -5,13 +5,7 @@
 Base URL:
 
 ```text
-https://api.blizzcore.ru
-```
-
-Legacy server URL:
-
-```text
-http://135.125.171.168/deckview-api/v1
+https://api.decks.hs-manacost.ru
 ```
 
 The public API is designed to work without an API key. You can call the endpoints directly from a backend, browser, WordPress plugin, static site, or Telegram bot.
@@ -48,10 +42,12 @@ Access-Control-Allow-Headers: Authorization, Content-Type, X-API-Key
 Public API traffic is rate-limited at the nginx layer:
 
 ```text
-30 requests per minute per IP, burst 20
+30 requests per minute per IP, burst 40
 ```
 
-If you plan to send large batches, add client-side retries with backoff.
+Over the limit the API answers `429` with a `Retry-After` header. A CORS
+preflight (`OPTIONS`) does not count. If you plan to send large batches, add
+client-side retries with backoff.
 
 ## Endpoint Summary
 
@@ -68,7 +64,7 @@ If you plan to send large batches, add client-side retries with backoff.
 ## API Index
 
 ```bash
-curl https://api.blizzcore.ru/
+curl https://api.decks.hs-manacost.ru/
 ```
 
 Example response:
@@ -92,7 +88,7 @@ Example response:
 ## Health
 
 ```bash
-curl https://api.blizzcore.ru/health
+curl https://api.decks.hs-manacost.ru/health
 ```
 
 Example response:
@@ -179,7 +175,7 @@ their current photo delivery and resolution.
 ### Render With cURL
 
 ```bash
-curl -X POST "https://api.blizzcore.ru/render" \
+curl -X POST "https://api.decks.hs-manacost.ru/render" \
   -H "Content-Type: application/json" \
   --data '{
     "deck_code": "AAECAR8G054GmacHmqcHm6cHxbEHy7YHDKmfBKqfBK+SB4WVB86bB+6fB5CnB5inB9SvB7TAB7nAB7vABwAA",
@@ -190,7 +186,7 @@ curl -X POST "https://api.blizzcore.ru/render" \
 ### Render With GET
 
 ```bash
-curl "https://api.blizzcore.ru/render?deck_code=AAEC...&deck_name=No%20Hand%20Hunter"
+curl "https://api.decks.hs-manacost.ru/render?deck_code=AAEC...&deck_name=No%20Hand%20Hunter"
 ```
 
 Accepted query aliases:
@@ -214,10 +210,10 @@ Accepted query aliases:
   "deck_mode": "Стандарт",
   "filename": "deck_20260526_214630_574807.jpg",
   "image_path": "/static/generated/deck_20260526_214630_574807.jpg",
-  "image_url": "https://api.blizzcore.ru/static/generated/deck_20260526_214630_574807.jpg",
+  "image_url": "https://api.decks.hs-manacost.ru/static/generated/deck_20260526_214630_574807.jpg",
   "preview_filename": "render-cache/ab/hash.preview-v1.webp",
   "preview_image_path": "/static/generated/render-cache/ab/hash.preview-v1.webp",
-  "preview_image_url": "https://api.blizzcore.ru/static/generated/render-cache/ab/hash.preview-v1.webp"
+  "preview_image_url": "https://api.decks.hs-manacost.ru/static/generated/render-cache/ab/hash.preview-v1.webp"
 }
 ```
 
@@ -232,7 +228,7 @@ older cached results; fall back to `image_url` when they are absent.
 ### Render From JavaScript
 
 ```js
-const response = await fetch("https://api.blizzcore.ru/render", {
+const response = await fetch("https://api.decks.hs-manacost.ru/render", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
@@ -255,7 +251,7 @@ payload = {
     "deck_name": "No Hand Hunter",
 }
 
-response = requests.post("https://api.blizzcore.ru/render", json=payload, timeout=180)
+response = requests.post("https://api.decks.hs-manacost.ru/render", json=payload, timeout=180)
 response.raise_for_status()
 print(response.json()["image_url"])
 ```
@@ -288,7 +284,7 @@ Multi-name request:
 GET is also supported:
 
 ```bash
-curl "https://api.blizzcore.ru/translate?name=No%20Hand%20Hunter"
+curl "https://api.decks.hs-manacost.ru/translate?name=No%20Hand%20Hunter"
 ```
 
 Example response:
@@ -327,7 +323,7 @@ Request body:
 GET is also supported:
 
 ```bash
-curl "https://api.blizzcore.ru/archetype?deck_code=AAEC..."
+curl "https://api.decks.hs-manacost.ru/archetype?deck_code=AAEC..."
 ```
 
 Accepted query aliases:
@@ -374,7 +370,7 @@ Response fields:
 Returns the local EN -> RU archetype translation table.
 
 ```bash
-curl "https://api.blizzcore.ru/archetypes?search=hunter&limit=50"
+curl "https://api.decks.hs-manacost.ru/archetypes?search=hunter&limit=50"
 ```
 
 Query parameters:
@@ -407,9 +403,9 @@ Every public endpoint is also available under `/v1`.
 Examples:
 
 ```bash
-curl https://api.blizzcore.ru/v1/health
-curl "https://api.blizzcore.ru/v1/archetype?deck_code=AAEC..."
-curl -X POST https://api.blizzcore.ru/v1/render \
+curl https://api.decks.hs-manacost.ru/v1/health
+curl "https://api.decks.hs-manacost.ru/v1/archetype?deck_code=AAEC..."
+curl -X POST https://api.decks.hs-manacost.ru/v1/render \
   -H "Content-Type: application/json" \
   --data '{"deck_code":"AAEC..."}'
 ```
@@ -417,7 +413,7 @@ curl -X POST https://api.blizzcore.ru/v1/render \
 The legacy path is also available for compatibility:
 
 ```text
-https://api.blizzcore.ru/deckview-api/v1
+https://api.decks.hs-manacost.ru/deckview-api/v1
 ```
 
 ## Static Images
@@ -425,7 +421,7 @@ https://api.blizzcore.ru/deckview-api/v1
 `/render` returns an `image_url` like:
 
 ```text
-https://api.blizzcore.ru/static/generated/deck_20260526_214630_574807.jpg
+https://api.decks.hs-manacost.ru/static/generated/deck_20260526_214630_574807.jpg
 ```
 
 Generated images are served from `/static/generated/...`.
@@ -437,11 +433,11 @@ Common HTTP statuses:
 | Status | Meaning |
 |---:|---|
 | `200` | Success |
-| `400` | Required parameter is missing |
+| `400` | Required parameter is missing or wrong; an unreadable code returns `INVALID_DECK_CODE` (an asynchronous job returns it with `422`) |
 | `401` | Private endpoint requires authorization |
 | `405` | Method is not allowed |
 | `422` | Deck code could not be rendered |
-| `429` | Rate limit exceeded |
+| `429` | Rate limit exceeded; repeat after `Retry-After` seconds |
 | `500` | Internal server error |
 | `504` | Render timed out |
 
@@ -470,7 +466,7 @@ document.querySelector("#deck-form").addEventListener("submit", async (event) =>
   event.preventDefault();
   const deckCode = event.target.deck_code.value.trim();
 
-  const response = await fetch("https://api.blizzcore.ru/render", {
+  const response = await fetch("https://api.decks.hs-manacost.ru/render", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ deck_code: deckCode })
@@ -492,11 +488,11 @@ document.querySelector("#deck-form").addEventListener("submit", async (event) =>
 The stable public surface is:
 
 ```text
-https://api.blizzcore.ru/health
-https://api.blizzcore.ru/render
-https://api.blizzcore.ru/translate
-https://api.blizzcore.ru/archetype
-https://api.blizzcore.ru/archetypes
+https://api.decks.hs-manacost.ru/health
+https://api.decks.hs-manacost.ru/render
+https://api.decks.hs-manacost.ru/translate
+https://api.decks.hs-manacost.ru/archetype
+https://api.decks.hs-manacost.ru/archetypes
 ```
 
 Do not rely on private publishing endpoints for public integrations.

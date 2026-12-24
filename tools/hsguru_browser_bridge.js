@@ -12,8 +12,8 @@
  * pipeline runs.
  */
 (async () => {
-  const INGEST_URL = "https://api.blizzcore.ru/v1/hsguru/ingest";
-  const STAGE_URL = "https://api.blizzcore.ru/v1/hsguru/stage";
+  const INGEST_URL = "https://api.decks.hs-manacost.ru/v1/hsguru/ingest";
+  const STAGE_URL = "https://api.decks.hs-manacost.ru/v1/hsguru/stage";
   const LIMIT = 0;
   const TOKEN_STORAGE_KEY = "manacostDeckviewApiToken";
 

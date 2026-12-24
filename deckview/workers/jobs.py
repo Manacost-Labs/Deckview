@@ -32,6 +32,7 @@ from deckview.i18n import DEFAULT_LANGUAGE, normalize_language, use_language
 from deckview.integrations.hsguru_archetype import get_cached_archetype, recognize_archetype
 from deckview.integrations.hsguru_fetch import get_new_decks, mark_deck_published
 from image_creator import create_picture
+from image_creator.deck_retriever import is_deck_code
 from image_creator.jpeg_output import write_rendered_jpeg, write_telegram_photo_jpeg
 from image_creator.output_resolution import normalize_image_resolution
 from image_creator.font_catalog import normalize_font_key
@@ -782,7 +783,9 @@ async def _render_api_deck_job(payload: dict[str, Any]) -> dict[str, Any]:
         timings["error_type"] = type(exc).__name__
         return {
             "success": False,
-            "error_code": "INTERNAL_ERROR",
+            "error_code": (
+                "INTERNAL_ERROR" if is_deck_code(deck_code) else "INVALID_DECK_CODE"
+            ),
             "error": str(exc)[:300],
         }
     finally:

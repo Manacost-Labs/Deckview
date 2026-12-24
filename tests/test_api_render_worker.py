@@ -49,6 +49,24 @@ class ApiRenderWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error_code"], "INVALID_IMAGE_STYLE")
         create_picture.assert_not_awaited()
 
+    async def test_an_unreadable_code_is_named_in_the_answer(self):
+        complete = "AAECAQcBCwAAAA=="
+        with (
+            patch.object(jobs, "init_web_db"),
+            patch.object(jobs, "lookup_render_cache", return_value=None),
+            patch.object(jobs, "acquire_render_lock", return_value=None),
+            patch.object(jobs, "emit_render_timing"),
+            patch.object(
+                jobs, "create_picture", new=AsyncMock(side_effect=ValueError("x"))
+            ),
+        ):
+            for code, error_code in (
+                ("bad", "INVALID_DECK_CODE"),
+                (complete, "INTERNAL_ERROR"),
+            ):
+                result = await jobs._render_api_deck_job({"deck_code": code})
+                self.assertEqual(result["error_code"], error_code)
+
     async def test_english_cards_reach_every_step(self):
         picture = (object(), 100, "Маг", "Стандарт", [1])
         with (

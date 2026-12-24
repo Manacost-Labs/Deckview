@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The public API lives at `https://api.decks.hs-manacost.ru`; `blizzcore.ru` is
+  retired. Over the request limit the API answers 429 with CORS and
+  `Retry-After`, so a page can tell it from a network error.
+- Standard decks with a Fabled trio (Garona, Broxigar and others) are no longer
+  labelled Wild: the parts of a Standard card are Standard too.
+- API: an incomplete deck code returns 400 `INVALID_DECK_CODE` instead of 500.
+  A code that asks for more than 100 cards is refused before it takes memory.
+- Settings: a group change that the rights check held back no longer leaves the
+  bot waiting for a file or a name.
+- A card picture replaced while it is being read is no longer taken for a
+  verified one.
+- `github_deploy.sh` reads the check results from `DECKVIEW_CHECK_RESULTS`.
 - Dust: the total uses the craft prices of the Manacost Cards API
   (`cache/card-catalog/dust-current.json`, refreshed together with the card
   snapshot). Cards of expansions once treated as free are priced again, the

@@ -31,9 +31,9 @@ current_link="$deploy_base/current"
 release_dir="$releases_dir/$revision"
 previous_release=""
 
-# Only Colab runs the native test suite and Reno rendering. Require a
-# matching result before creating a release or touching shared state.
-results="${DECKVIEW_COLAB_RESULTS:-/home/debian/deckview-colab-results}"
+# The tests and the Reno rendering run before the deployment, not here. Require
+# their result for this revision before creating a release or touching shared state.
+results="${DECKVIEW_CHECK_RESULTS:-/home/debian/deckview-local-results}"
 evidence_snapshot() {
   python3 -I - "$results" "$revision" "$1" <<'PYTHON'
 import hashlib
@@ -114,7 +114,7 @@ try:
     # or reparsing a potentially replaced marker.
     print(hashlib.sha256(repr(identity).encode()).hexdigest())
 except (OSError, ValueError) as exc:
-    sys.exit(f"Missing or invalid Colab evidence for {sha}: {exc}")
+    sys.exit(f"Missing or invalid check results for {sha}: {exc}")
 PYTHON
 }
 

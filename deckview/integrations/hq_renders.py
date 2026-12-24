@@ -140,6 +140,9 @@ def _prune(root):
 
 def _on_disk(root, key):
     """Return the kept picture and whether it was verified within a day."""
+    # Look at the age first: a pointer replaced meanwhile belongs to a newer
+    # picture and must not vouch for the one read here.
+    verified = _fresh(root / f"{key}.sha256", 86400)
     path = _cached(root, key)
     if path is None:
         return None, False
@@ -147,7 +150,7 @@ def _on_disk(root, key):
     if time.time() - stat.st_atime > 60:
         # Preserve mtime (part of the native cache key) on hits.
         os.utime(path, ns=(time.time_ns(), stat.st_mtime_ns))
-    return path, _fresh(root / f"{key}.sha256", 86400)
+    return path, verified
 
 
 def _ready(root, key):

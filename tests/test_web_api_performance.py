@@ -187,6 +187,30 @@ class WebApiPerformanceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["error_code"], "INVALID_IMAGE_STYLE")
 
+    def test_an_incomplete_deck_code_is_the_mistake_of_the_caller(self):
+        complete = (
+            "AAECAea5AwjNngaDige1lwfzmweKqgeSqgeTqgf4/AcLzp4G054G3v8Gtpc"
+            "H4rEHkrIHkr8H5eQHk+gHpvgHqf0HAAA="
+        )
+        with (
+            patch.object(web_app, "_require_deckview_api_auth", return_value=None),
+            patch.object(web_app, "lookup_render_cache", return_value=None),
+            patch.object(web_app, "_run_create_picture", side_effect=ValueError("x")),
+            patch.object(web_app, "emit_render_timing"),
+        ):
+            for code, status, error_code in (
+                ("bad", 400, "INVALID_DECK_CODE"),
+                (complete[:12], 400, "INVALID_DECK_CODE"),
+                (f"{complete[:12]}…", 400, "INVALID_DECK_CODE"),
+                (complete, 500, "INTERNAL_ERROR"),
+            ):
+                with self.subTest(code=code):
+                    response = self.client.post(
+                        "/deckview-api/v1/render", json={"deck_code": code}
+                    )
+                    self.assertEqual(response.status_code, status)
+                    self.assertEqual(response.get_json()["error_code"], error_code)
+
     def test_render_rejects_unknown_language(self):
         with patch.object(web_app, "_require_deckview_api_auth", return_value=None):
             response = self.client.post(
